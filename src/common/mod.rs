@@ -2290,8 +2290,8 @@ pub fn convert_invalid_tx_error_to_cli_result(
                 near_primitives::errors::ExternalCallChunkLimit::StorageProof { used, limit } => {
                     color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
                         "Error: Other external calls already in the chunk used <{}>, reaching their share <{}> of the chunk's storage proof limit.",
-                        limit,
-                        used
+                        used,
+                        limit
                     ))
                 }
            }
