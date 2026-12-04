@@ -1,42 +1,64 @@
 # Agent instructions
 
+## Find the code
+
+- [`src/main.rs`](src/main.rs) handles native parsing, [legacy syntax](src/js_command_match/),
+  and extension dispatch. [`src/commands/`](src/commands/) defines command arguments,
+  prompts, and transaction construction.
+- [`src/transaction_signature_options/`](src/transaction_signature_options/) handles
+  signing and submission. [`src/config/`](src/config/) handles profiles and networks.
+- [`tests/`](tests/) has examples of subprocess tests, mock RPCs, NEAR Sandbox,
+  and wire fixtures. Start with the closest existing test.
+
+## Preserve CLI contracts
+
+- Preserve supported invocations and behavior for interactive and scripted use.
+  For dispatch changes, exercise successful launches and argument forwarding
+  as well as parse errors. For prompt changes, cover non-TTY input where relevant.
+- Treat stdout, stderr, and exit status as separate interfaces. Check the affected
+  modes, including `--quiet` or `--teach-me` when relevant. Report the outcome of the
+  CLI operation, including refunds or failures after an RPC call succeeds.
+- Use the selected network for lookups that determine what gets signed. Check
+  transaction construction by asserting the decoded action and its fields. For
+  encoding changes, use the [fixed wire fixtures](tests/fixtures/transaction_compatibility/).
+- When command syntax or output changes, exercise the affected examples in
+  [the README](README.md) and the [English](docs/GUIDE.en.md) and
+  [Russian](docs/GUIDE.ru.md) guides.
+
+## Verify changes
+
+- Run the focused tests for the affected command. For process behavior, exercise
+  the built `near` binary. Use a mock RPC for request and response behavior and
+  NEAR Sandbox when the result depends on chain execution.
+- Give each run a disposable config, credentials directory, and temp directory,
+  even for preflight commands. See [the test setup](tests/common/mod.rs) for
+  platform-specific config paths. Use synthetic inputs. An empty FT cache can
+  trigger a NearBlocks lookup, and the `self-update` feature can start a version
+  lookup. Control both when a test depends on network isolation.
+- Use the commands in [code style CI](.github/workflows/code_style.yml) and
+  [test CI](.github/workflows/test.yml) for formatting, Clippy, tests, and feature
+  checks. Check staged paths for unrelated changes and nested worktrees.
+
 ## Pull request proof
 
-Include a **Proof** section in every PR. Show the result the reviewer needs to
-verify. For user-visible CLI changes, use [tcut](https://github.com/AmanVarshney01/tcut)
-to exercise the changed behavior and attach a PNG of the decisive screen. Also
-attach a short MP4 when keystrokes, prompts, or a transition matter. For changes
-without terminal behavior to show, include the relevant test or other direct
-evidence and its result.
+In **Proof**, give the tested revision, command or scenario, observed result,
+and relevant test results. For regressions, show the failure and corrected
+outcome on the base and PR revisions when practical. If a check is blocked,
+say where and give the reproduction command.
 
-For a regression fix, run the same scenario against the base and PR builds
-when practical. Show the failure and the corrected outcome.
+For visible CLI behavior, use the [tcut skill](https://github.com/AmanVarshney01/tcut/tree/main/skills/tcut)
+and the binary built from the PR revision. Install tcut with
+`bun add -g termcut` if needed. MP4 export needs FFmpeg.
 
-### Record the CLI with tcut
+- Script the shortest complete flow. Synchronize on distinctive app output
+  with `t.wait(pattern, { scope: "screen" })`. Take a PNG of the decisive state
+  with `t.snapshot("proof.png")`, plus a short MP4 when an interaction matters.
+- Use `scale: 2`, `fps: 30`, `JetBrainsMono Nerd Font Mono`, and an explicit theme.
+  Enable `keys: true` for navigation. Allow about 300–500 ms after routine arrow
+  steps, about a second at a decision, and 2–3 seconds on the result.
+- Rehearse with `tcut test demo.video.ts` and record with
+  `tcut demo.video.ts --force`. Review the result, glyphs, pacing, and visible
+  data before attaching the media directly to the PR. Keep recordings outside Git.
 
-1. Use the [tcut skill](https://github.com/AmanVarshney01/tcut/tree/main/skills/tcut).
-   Install the CLI with `bun add -g termcut` if needed. MP4 export requires
-   FFmpeg. Build and invoke the `near` binary from the PR revision by path.
-2. Run `near` with a disposable profile and temporary directory, including for
-   preflight commands that may initialize or migrate configuration. Use
-   synthetic inputs and a local fixture or mock RPC where applicable.
-3. Script the shortest complete flow in TypeScript. After each action, wait
-   for distinctive application output with `t.wait(pattern, { scope: "screen" })`
-   so the echoed command cannot satisfy the check. Check the expected result
-   before taking the still with `t.snapshot("proof.png")`.
-4. Set `scale: 2`, `fps: 30`, an explicit theme such as `catppuccin-mocha`,
-   and the installed `JetBrainsMono Nerd Font Mono` font. Fit the grid to the
-   output so reviewers can read it in the PR. Set `keys: true` when navigation
-   matters. Keep ordinary arrow steps about 300–500 ms apart once the screen
-   updates. Hold a decision screen for about a second and the result for
-   2–3 seconds.
-5. Rehearse with `tcut test demo.video.ts` and record with
-   `tcut demo.video.ts --force` to capture a fresh run. Open the PNG and watch
-   the MP4 before uploading. Check the glyphs, pacing, result, and any private
-   data visible in the capture. Keep the recording files and casts out of Git.
-
-Attach the media directly to the PR. In **Proof**, give the tested revision, the
-command or scenario, and what to look for. Add a timestamp when it helps the
-reviewer find the result. Run the relevant tests and report their results. If
-you cannot capture proof, say which step was blocked and give a reproduction
-command.
+For changes to internal behavior such as RPC request construction or wire
+encoding, show the focused assertion or fixture and its test result.
