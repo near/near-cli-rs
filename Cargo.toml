@@ -38,8 +38,6 @@ tokio = { version = "1.0", default-features = false, features = [
     "macros",
 ] }
 futures = "0.3"
-# Ad-hoc fix for compilation errors (rustls is used instead of openssl to ease the deployment avoiding the system dependency on openssl)
-openssl = { version = "0.10", features = ["vendored"] }
 
 bip39 = { version = "2.0.0", features = ["rand"] }
 bs58 = "0.5"
@@ -52,7 +50,6 @@ serde_json = "1.0.57"
 serde_with = "3.12.0"
 toml = "0.8"
 dirs = "6"
-shellexpand = "3"
 near-slip10 = { version = "0.4.7" }
 url = { version = "2", features = ["serde"] }
 open = "5"
@@ -75,12 +72,14 @@ bytesize = "1.1.0"
 prettytable = "0.10.0"
 textwrap = "0.16.1"
 
-near-crypto = "0.38.0"
-near-primitives = "0.38.0"
-near-jsonrpc-client = { version = "0.23.0", features = ["any"] }
-near-jsonrpc-primitives = "0.38.0"
-near-parameters = "0.38.0"
-near-socialdb-client = "0.17.0"
+near-crypto = "0.39.0-rc.1"
+near-primitives = "0.39.0-rc.1"
+near-jsonrpc-client = { version = "0.23.0", features = [
+    "any",
+], git = "https://github.com/near/near-jsonrpc-client-rs", branch = "chore/update-2.15-draft" }
+near-jsonrpc-primitives = "0.39.0-rc.1"
+near-parameters = "0.39.0-rc.1"
+near-socialdb-client = { version = "0.17.0", git = "https://github.com/near/near-socialdb-client-rs", branch = "chore/2.15-rc1" }
 
 near-ledger = { version = "0.9.4", optional = true }
 

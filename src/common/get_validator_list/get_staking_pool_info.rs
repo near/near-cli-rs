@@ -27,6 +27,7 @@ where
                 account_id: validator_account_id.clone(),
                 method_name: method_name.to_string(),
                 args: FunctionArgs::from(vec![]),
+                state_init: None,
             },
         })
         .await

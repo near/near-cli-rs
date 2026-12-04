@@ -40,11 +40,20 @@ impl TransactionInfoContext {
                         })?
                         .into_outcome();
 
+                    let near_primitives::views::TransactionEnvelopeView::Signed(
+                        signed_transaction_view,
+                    ) = query_view_transaction_status.transaction
+                    else {
+                        color_eyre::eyre::bail!(
+                            "Transaction {tx_hash} is an external contract call (ECC). \
+                             It has no signer or actions, so it cannot be reconstructed as a `construct-transaction` command."
+                        );
+                    };
+
                     let mut prepopulated_transaction = crate::commands::PrepopulatedTransaction {
-                        signer_id: query_view_transaction_status.transaction.signer_id,
-                        receiver_id: query_view_transaction_status.transaction.receiver_id,
-                        actions: query_view_transaction_status
-                            .transaction
+                        signer_id: signed_transaction_view.signer_id,
+                        receiver_id: signed_transaction_view.receiver_id,
+                        actions: signed_transaction_view
                             .actions
                             .into_iter()
                             .map(near_primitives::transaction::Action::try_from)
@@ -59,7 +68,7 @@ impl TransactionInfoContext {
                     tracing::info!(
                         parent: &tracing::Span::none(),
                         "Transaction {}:{}",
-                        query_view_transaction_status.transaction.hash,
+                        signed_transaction_view.hash,
                         crate::common::indent_payload(&crate::common::print_unsigned_transaction(
                             &prepopulated_transaction,
                         ))

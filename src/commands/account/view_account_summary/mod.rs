@@ -232,6 +232,7 @@ async fn get_delegated_staked_balance(
                         "account_id": account_id,
                     }),
                 )?),
+                state_init: None,
             },
         })
         .await;
