@@ -2858,9 +2858,9 @@ dependencies = [
 
 [[package]]
 name = "near-sandbox"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1c4ffad7477635db2e0e70cf8c886348c2100dc0440a3c2e833f0f85ab14002"
+checksum = "5984097ddb45058539930cf4b687c2d6db6b68f197957fbdfd12dea5fb5cb42d"
 dependencies = [
  "flate2",
  "fs4",
