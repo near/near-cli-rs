@@ -138,6 +138,18 @@ fn check_account_id(
         chosen_network_config.clone(),
     ) {
         Err(err @ crate::common::AccountStateError::Cancel) => Err(color_eyre::eyre::eyre!(err)),
+        Err(crate::common::AccountStateError::JsonRpcError(
+            near_jsonrpc_client::errors::JsonRpcError::ServerError(
+                near_jsonrpc_client::errors::JsonRpcServerError::HandlerError(
+                    near_jsonrpc_primitives::types::query::RpcQueryError::UninitializedAccount {
+                        ..
+                    },
+                ),
+            ),
+        )) => Err(color_eyre::eyre::eyre!(
+            "Account <{account_id}> exists on network <{}> but is not initialized yet, so it has no access keys to check. Import it after its state init has run.",
+            chosen_network_config.network_name
+        )),
         Err(err) => Err(color_eyre::eyre::eyre!(
             "Couldn't find access key for account <{account_id}> on network <{}>:\n    access_key: {public_key}\nVerification error: {err}",
             chosen_network_config.network_name
