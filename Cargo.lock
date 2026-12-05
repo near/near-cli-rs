@@ -2714,8 +2714,9 @@ dependencies = [
 
 [[package]]
 name = "near-jsonrpc-client"
-version = "0.23.0"
-source = "git+https://github.com/near/near-jsonrpc-client-rs?branch=chore%2Fupdate-2.15-draft#9a2dc81e076f8ac56eb6f5fa01ff6ac619460674"
+version = "0.24.0-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf4d836adcf52cad100ff253066d02142d0fd721c605163f8f767f04085d7c47"
 dependencies = [
  "borsh",
  "lazy_static",
@@ -2856,9 +2857,9 @@ dependencies = [
 
 [[package]]
 name = "near-sandbox"
-version = "0.4.0"
+version = "0.5.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1c4ffad7477635db2e0e70cf8c886348c2100dc0440a3c2e833f0f85ab14002"
+checksum = "f3914705ffd8b631602bb897b7eef1f20f4000d6dc84b07d3fd29788d3c1e524"
 dependencies = [
  "flate2",
  "fs4",
@@ -2911,8 +2912,9 @@ dependencies = [
 
 [[package]]
 name = "near-socialdb-client"
-version = "0.17.0"
-source = "git+https://github.com/near/near-socialdb-client-rs?branch=chore%2F2.15-rc1#cd3546a9111f332c09dfd29b2098d9f94be389c2"
+version = "0.18.0-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "929ecd423371681bbfe13ace6a137446f5954722fc3d2830f60693b94eb5ce19"
 dependencies = [
  "eyre",
  "near-crypto",
