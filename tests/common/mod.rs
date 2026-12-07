@@ -26,7 +26,7 @@ pub async fn prepare_tests_with_accounts(
         ..Default::default()
     };
     // Start a local sandbox
-    let sandbox = Sandbox::start_sandbox_with_config(config).await?;
+    let sandbox = Sandbox::start_sandbox_with_config_and_version(config, "2.15.0").await?;
 
     // Create a temporary config directory for this test
     let temp_dir = tempfile::tempdir()?;
