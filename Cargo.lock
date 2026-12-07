@@ -2615,6 +2615,7 @@ dependencies = [
  "near-token",
  "near-verify-rs",
  "open",
+ "openssl",
  "prettytable",
  "regex",
  "reqwest 0.12.28",

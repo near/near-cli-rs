@@ -38,6 +38,8 @@ tokio = { version = "1.0", default-features = false, features = [
     "macros",
 ] }
 futures = "0.3"
+# Ad-hoc fix for compilation errors (rustls is used instead of openssl to ease the deployment avoiding the system dependency on openssl)
+openssl = { version = "0.10", features = ["vendored"] }
 
 bip39 = { version = "2.0.0", features = ["rand"] }
 bs58 = "0.5"
