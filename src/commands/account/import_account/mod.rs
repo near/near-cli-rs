@@ -118,7 +118,14 @@ fn check_account_id(
     account_id: &near_primitives::types::AccountId,
     public_key: &near_crypto::PublicKey,
 ) -> crate::CliResult {
-    if !crate::common::is_account_exist(global_context, account_id.clone())? {
+    // Keep the existing retry/skip behavior, but search only the selected connection.
+    let mut selected_network_context = global_context.clone();
+    selected_network_context.config.network_connection.clear();
+    selected_network_context.config.network_connection.insert(
+        chosen_network_config.network_name.clone(),
+        chosen_network_config.clone(),
+    );
+    if !crate::common::is_account_exist(&selected_network_context, account_id.clone())? {
         // Implicit AccountId always exists. If the public key that was passed to this function is
         // the same public key that was used to generate implicit AccountId, then we don't need
         // to return error as implicit AccountId will be instantiated on the first transaction.
@@ -128,7 +135,8 @@ fn check_account_id(
             return Ok(());
         }
         return color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
-            "Couldn't find account <{account_id}> on any known network"
+            "Couldn't find account <{account_id}> on network <{}>",
+            chosen_network_config.network_name
         ));
     }
 
@@ -138,6 +146,18 @@ fn check_account_id(
         chosen_network_config.clone(),
     ) {
         Err(err @ crate::common::AccountStateError::Cancel) => Err(color_eyre::eyre::eyre!(err)),
+        Err(crate::common::AccountStateError::JsonRpcError(
+            near_jsonrpc_client::errors::JsonRpcError::ServerError(
+                near_jsonrpc_client::errors::JsonRpcServerError::HandlerError(
+                    near_jsonrpc_primitives::types::query::RpcQueryError::UninitializedAccount {
+                        ..
+                    },
+                ),
+            ),
+        )) => Err(color_eyre::eyre::eyre!(
+            "Account <{account_id}> exists on network <{}> but is not initialized yet, so it has no access keys to check. Import it after its state init has run.",
+            chosen_network_config.network_name
+        )),
         Err(err) => Err(color_eyre::eyre::eyre!(
             "Couldn't find access key for account <{account_id}> on network <{}>:\n    access_key: {public_key}\nVerification error: {err}",
             chosen_network_config.network_name

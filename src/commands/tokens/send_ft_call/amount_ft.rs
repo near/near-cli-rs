@@ -299,121 +299,130 @@ fn build_action_context(
         let verbosity = previous_context.global_context.verbosity;
 
         move |outcome_view, network_config| {
-            let ft_transfer_call = outcome_view.transaction.actions.iter().find_map(|action| {
-                if let near_primitives::views::ActionView::FunctionCall {
-                    method_name, args, ..
-                } = action
-                    && method_name == "ft_transfer_call"
-                {
-                    serde_json::from_slice::<crate::types::ft_properties::FtTransferCall>(args)
-                        .ok()
-                } else {
-                    None
-                }
-            });
-            let receiver_callback_status = outcome_view
-                .receipts_outcome
-                .iter()
-                .find(|receipt| receipt.outcome.executor_id == receiver_account_id)
-                .map(|receipt| &receipt.outcome.status);
-            // A failure after the initial FT receipt may happen after its transfer was committed.
-            let initial_ft_transfer_failed = matches!(
-                &outcome_view.transaction_outcome.outcome.status,
-                near_primitives::views::ExecutionStatusView::Failure(_)
-            ) || outcome_view
-                .transaction_outcome
-                .outcome
-                .receipt_ids
-                .iter()
-                .filter_map(|receipt_id| {
-                    outcome_view
+            match outcome_view.transaction {
+                near_primitives::views::TransactionEnvelopeView::Signed(ref outcome_view_signed_tx) => {
+                    let ft_transfer_call = outcome_view_signed_tx.actions.iter().find_map(|action| {
+                        if let near_primitives::views::ActionView::FunctionCall {
+                            method_name, args, ..
+                        } = action
+                            && method_name == "ft_transfer_call"
+                        {
+                            serde_json::from_slice::<crate::types::ft_properties::FtTransferCall>(args)
+                                .ok()
+                        } else {
+                            None
+                        }
+                    });
+                    let receiver_callback_status = outcome_view
                         .receipts_outcome
                         .iter()
-                        .find(|receipt| receipt.id == *receipt_id)
-                })
-                .any(|receipt| {
-                    receipt.outcome.executor_id == ft_contract_account_id
-                        && matches!(
-                            &receipt.outcome.status,
-                            near_primitives::views::ExecutionStatusView::Failure(_)
-                        )
-                });
-            let transferred_amount = match &outcome_view.status {
-                // The resolver's successful result reports the amount retained by the receiver.
-                // See NEP-141: https://github.com/near/NEPs/blob/master/neps/nep-0141.md?plain=1#L292-L331
-                near_primitives::views::FinalExecutionStatus::SuccessValue(return_value) => {
-                    ft_transfer_call.as_ref().and_then(|ft_transfer_call| {
-                        parse_ft_transfer_call_transferred_amount(
-                            return_value,
-                            ft_transfer_call.amount,
-                        )
-                    })
-                }
-                // Report zero only when the initial FT-contract execution failed; a later failure
-                // may occur after the transfer was committed, so its amount is unknown.
-                near_primitives::views::FinalExecutionStatus::Failure(_) => {
-                    initial_ft_transfer_failed.then_some(0)
-                }
-                // The outcome is not final, so the transferred amount cannot yet be determined.
-                near_primitives::views::FinalExecutionStatus::NotStarted
-                | near_primitives::views::FinalExecutionStatus::Started => None,
-            };
-            let failure_reason = match &outcome_view.status {
-                near_primitives::views::FinalExecutionStatus::Failure(error) => {
-                    Some(format!("{error:?}"))
-                }
-                near_primitives::views::FinalExecutionStatus::SuccessValue(_) => {
-                    receiver_callback_status.and_then(|status| match status {
-                        near_primitives::views::ExecutionStatusView::Failure(error) => {
+                        .find(|receipt| receipt.outcome.executor_id == receiver_account_id)
+                        .map(|receipt| &receipt.outcome.status);
+                    // A failure after the initial FT receipt may happen after its transfer was committed.
+                    let initial_ft_transfer_failed = matches!(
+                        &outcome_view.transaction_outcome.outcome.status,
+                        near_primitives::views::ExecutionStatusView::Failure(_)
+                    ) || outcome_view
+                        .transaction_outcome
+                        .outcome
+                        .receipt_ids
+                        .iter()
+                        .filter_map(|receipt_id| {
+                            outcome_view
+                                .receipts_outcome
+                                .iter()
+                                .find(|receipt| receipt.id == *receipt_id)
+                        })
+                        .any(|receipt| {
+                            receipt.outcome.executor_id == ft_contract_account_id
+                                && matches!(
+                                    &receipt.outcome.status,
+                                    near_primitives::views::ExecutionStatusView::Failure(_)
+                                )
+                        });
+                    let transferred_amount = match &outcome_view.status {
+                        // The resolver's successful result reports the amount retained by the receiver.
+                        // See NEP-141: https://github.com/near/NEPs/blob/master/neps/nep-0141.md?plain=1#L292-L331
+                        near_primitives::views::FinalExecutionStatus::SuccessValue(return_value) => {
+                            ft_transfer_call.as_ref().and_then(|ft_transfer_call| {
+                                parse_ft_transfer_call_transferred_amount(
+                                    return_value,
+                                    ft_transfer_call.amount,
+                                )
+                            })
+                        }
+                        // Report zero only when the initial FT-contract execution failed; a later failure
+                        // may occur after the transfer was committed, so its amount is unknown.
+                        near_primitives::views::FinalExecutionStatus::Failure(_) => {
+                            initial_ft_transfer_failed.then_some(0)
+                        }
+                        // The outcome is not final, so the transferred amount cannot yet be determined.
+                        near_primitives::views::FinalExecutionStatus::NotStarted
+                        | near_primitives::views::FinalExecutionStatus::Started => None,
+                    };
+                    let failure_reason = match &outcome_view.status {
+                        near_primitives::views::FinalExecutionStatus::Failure(error) => {
                             Some(format!("{error:?}"))
                         }
-                        _ => None,
-                    })
-                }
-                near_primitives::views::FinalExecutionStatus::NotStarted
-                | near_primitives::views::FinalExecutionStatus::Started => None,
-            };
+                        near_primitives::views::FinalExecutionStatus::SuccessValue(_) => {
+                            receiver_callback_status.and_then(|status| match status {
+                                near_primitives::views::ExecutionStatusView::Failure(error) => {
+                                    Some(format!("{error:?}"))
+                                }
+                                _ => None,
+                            })
+                        }
+                        near_primitives::views::FinalExecutionStatus::NotStarted
+                        | near_primitives::views::FinalExecutionStatus::Started => None,
+                    };
 
-            let requested_amount = ft_transfer_call.as_ref().map(|ft_transfer_call| {
-                crate::types::ft_properties::FungibleToken::from_params_ft(
-                    ft_transfer_call.amount,
-                    ft_metadata.decimals,
-                    ft_metadata.symbol.clone(),
-                )
-            });
-            let transfer_message = transfer_message(
-                &signer_account_id,
-                &receiver_account_id,
-                &ft_contract_account_id,
-                requested_amount.as_ref(),
-                transferred_amount,
-                &ft_metadata,
-                failure_reason.as_deref(),
-            )?;
-
-            if let crate::Verbosity::Quiet = verbosity {
-                return Ok(());
-            }
-            let remaining_balance_block_hash =
-                find_final_ft_transfer_receipt(outcome_view, &ft_contract_account_id)
-                    .map(|receipt| receipt.block_hash);
-            let remaining_balance = remaining_balance_block_hash
-                .and_then(|block_hash| {
-                    crate::commands::tokens::send_ft::get_ft_balance_for_account(
-                        network_config,
+                    let requested_amount = ft_transfer_call.as_ref().map(|ft_transfer_call| {
+                        crate::types::ft_properties::FungibleToken::from_params_ft(
+                            ft_transfer_call.amount,
+                            ft_metadata.decimals,
+                            ft_metadata.symbol.clone(),
+                        )
+                    });
+                    let transfer_message = transfer_message(
                         &signer_account_id,
+                        &receiver_account_id,
                         &ft_contract_account_id,
-                        near_primitives::types::BlockId::Hash(block_hash).into(),
-                    )
-                    .ok()
-                })
-                .map(|balance| balance.to_string())
-                .unwrap_or_else(|| "N/A".to_string());
+                        requested_amount.as_ref(),
+                        transferred_amount,
+                        &ft_metadata,
+                        failure_reason.as_deref(),
+                    )?;
 
-            tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
-                "{transfer_message}\nRemaining balance: {remaining_balance}",
-            ));
-            Ok(())
+                    if let crate::Verbosity::Quiet = verbosity {
+                        return Ok(());
+                    }
+                    let remaining_balance_block_hash =
+                        find_final_ft_transfer_receipt(outcome_view, &ft_contract_account_id)
+                            .map(|receipt| receipt.block_hash);
+                    let remaining_balance = remaining_balance_block_hash
+                        .and_then(|block_hash| {
+                            crate::commands::tokens::send_ft::get_ft_balance_for_account(
+                                network_config,
+                                &signer_account_id,
+                                &ft_contract_account_id,
+                                near_primitives::types::BlockId::Hash(block_hash).into(),
+                            )
+                            .ok()
+                        })
+                        .map(|balance| balance.to_string())
+                        .unwrap_or_else(|| "N/A".to_string());
+
+                    tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
+                        "{transfer_message}\nRemaining balance: {remaining_balance}",
+                    ));
+                    Ok(())
+                },
+                near_primitives::views::TransactionEnvelopeView::Unsigned(ref _outcome_view_ecc_tx) => {
+                    // TODO(vsavchyn-dev): Change to parsing ECC opaque bytes if we decide to
+                    // convert standard actions to ECC ones.
+                    Err(color_eyre::eyre::eyre!("Error: Unexpected external contract call outcome for a signed transaction."))
+                }
+            }
         }
     });
 
@@ -573,7 +582,7 @@ mod tests {
         views::{
             ExecutionMetadataView, ExecutionOutcomeView, ExecutionOutcomeWithIdView,
             ExecutionStatusView, FinalExecutionOutcomeView, FinalExecutionStatus,
-            SignedTransactionView,
+            SignedTransactionView, TransactionEnvelopeView,
         },
     };
 
@@ -612,7 +621,7 @@ mod tests {
         let transaction_id = CryptoHash::hash_bytes(b"transaction");
         FinalExecutionOutcomeView {
             status,
-            transaction: SignedTransactionView {
+            transaction: TransactionEnvelopeView::Signed(SignedTransactionView {
                 signer_id: "sender.testnet".parse().unwrap(),
                 public_key: near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
                 nonce: 1,
@@ -623,7 +632,7 @@ mod tests {
                 hash: transaction_id,
                 nonce_index: None,
                 nonce_mode: None,
-            },
+            }),
             transaction_outcome: receipt(
                 transaction_id,
                 "sender.testnet",

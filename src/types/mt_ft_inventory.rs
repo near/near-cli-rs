@@ -242,6 +242,7 @@ async fn get_mt_ft_balance(
                     account_id: mt_contract.clone(),
                     method_name: "mt_balance_of".to_string(),
                     args: near_primitives::types::FunctionArgs::from(args),
+                    state_init: None,
                 }
             }
         )
@@ -319,6 +320,7 @@ async fn nep141_mt_ft_metadata(
                     account_id: ft_contract_account_id.clone(),
                     method_name: "ft_metadata".to_string(), 
                     args: near_primitives::types::FunctionArgs::from(vec![]),
+                    state_init: None,
                 }
             }
         )
@@ -399,6 +401,7 @@ async fn nep245_mt_ft_metadata(
                     account_id: nep245_contract_account_id.clone(),
                     method_name: "mt_metadata_token_all".to_string(), 
                     args: near_primitives::types::FunctionArgs::from(args),
+                    state_init: None,
                 }
             }
         )
