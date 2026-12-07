@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0](https://github.com/near/near-cli-rs/compare/v0.31.1...v0.32.0) - 2026-12-07
+
+### Fixed
+
+- stop asking to retry when an imported account is not initialized ([#735](https://github.com/near/near-cli-rs/pull/735))
+- print the gas-key nonce index and nonce mode ([#726](https://github.com/near/near-cli-rs/pull/726))
+- check imported accounts on the selected network ([#687](https://github.com/near/near-cli-rs/pull/687))
+- Fixed creating new named account with ML-DSA-65 key ([#736](https://github.com/near/near-cli-rs/pull/736))
+- Fixed information output for the `send-ft-call` command. ([#710](https://github.com/near/near-cli-rs/pull/710))
+- staking validator-list network-config mainnet  ([#719](https://github.com/near/near-cli-rs/pull/719))
+- report recipient warnings without a TTY ([#722](https://github.com/near/near-cli-rs/pull/722))
+
+### Other
+
+- Fix CLI parse errors with global mode flags ([#730](https://github.com/near/near-cli-rs/pull/730))
+- run the sandbox tests on nearcore 2.15.0 ([#734](https://github.com/near/near-cli-rs/pull/734))
+- update to nearcore 2.15 (0.39.0) ([#732](https://github.com/near/near-cli-rs/pull/732))
+- add AGENTS.md for near-cli-rs ([#733](https://github.com/near/near-cli-rs/pull/733))
+- drop removed plaintext signer key flags from examples ([#731](https://github.com/near/near-cli-rs/pull/731))
+
 ## [0.31.1](https://github.com/near/near-cli-rs/compare/v0.31.0...v0.31.1) - 2026-11-05
 
 ### Fixed
