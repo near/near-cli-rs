@@ -35,3 +35,36 @@ fn unknown_command_with_a_mode_flag_uses_the_extension_diagnostic() {
         "{error}"
     );
 }
+
+#[test]
+fn leading_mode_flags_launch_the_extension_with_its_arguments() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let extension = temp.path().join("near-extension-for-test");
+    std::fs::write(&extension, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&extension, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for flags in [
+        &["--quiet"][..],
+        &["--offline"],
+        &["--teach-me"],
+        &["--offline", "--quiet"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_near"))
+            .args(flags)
+            .args(["extension-for-test", "--quiet", "first", "two words"])
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path())
+            .env("PATH", temp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flags:?}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "--quiet\nfirst\ntwo words\n",
+            "{flags:?}"
+        );
+    }
+}
