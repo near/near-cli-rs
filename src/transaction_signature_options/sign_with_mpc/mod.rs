@@ -621,32 +621,39 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                 // callback will be called only after `crate::common::print_transaction_status`,
                 // which will check for failure of transaction already
 
-                if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
-      outcome_view.transaction.actions.first()
-                    && method_name == "add_proposal"
-                        && let Ok(Some(proposal)) = serde_json::from_slice::<serde_json::Value>(args).map(|parsed_args| parsed_args.get("proposal").cloned())
-                            && let Some(kind) = proposal.get("kind")
-                                && serde_json::from_value::<super::submit_dao_proposal::dao_kind_arguments::ProposalKind>(kind.clone()).is_ok() {
-                                    dao_sign_with_mpc_after_send_flow(
-                                        &global_context,
-                                        network_config,
-                                        &unsigned_transaction,
-                                        original_on_before_sending_transaction_callback_for_dao
-                                            .clone(),
-                                        original_on_after_sending_transaction_callback_for_dao
-                                            .clone(),
-                                        suppress_function_return_value,
-                                    )?;
-                                }
-
-                if outcome_view.transaction_outcome.id == original_transaction_hash {
-                    original_on_after_sending_transaction_callback(
-                        outcome_view,
-                        network_config,
-                    )?;
+                match outcome_view.transaction {
+                    near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
+                        if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
+                            signed_transaction_view.actions.first()
+                                && method_name == "add_proposal"
+                                    && let Ok(Some(proposal)) = serde_json::from_slice::<serde_json::Value>(args).map(|parsed_args| parsed_args.get("proposal").cloned())
+                                        && let Some(kind) = proposal.get("kind")
+                                            && serde_json::from_value::<super::submit_dao_proposal::dao_kind_arguments::ProposalKind>(kind.clone()).is_ok() {
+                                                dao_sign_with_mpc_after_send_flow(
+                                                    &global_context,
+                                                    network_config,
+                                                    &unsigned_transaction,
+                                                    original_on_before_sending_transaction_callback_for_dao
+                                                        .clone(),
+                                                    original_on_after_sending_transaction_callback_for_dao
+                                                        .clone(),
+                                                    suppress_function_return_value,
+                                                )?;
+                                            }
+                        if outcome_view.transaction_outcome.id == original_transaction_hash {
+                            original_on_after_sending_transaction_callback(
+                                outcome_view,
+                                network_config,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                    near_primitives::views::TransactionEnvelopeView::Unsigned(ref _ecc_transaction_view) => {
+                        // TODO(vsavchyn-dev): Change to parsing ECC opaque bytes if we decide to
+                        // convert standard actions to ECC ones.
+                        Err(color_eyre::eyre::eyre!("Error: unexpected external contract call outcome for a signed transaction"))
+                    },
                 }
-
-                Ok(())
             }
         });
 
@@ -944,7 +951,7 @@ mod tests {
         views::{
             ExecutionMetadataView, ExecutionOutcomeView, ExecutionOutcomeWithIdView,
             ExecutionStatusView, FinalExecutionOutcomeView, FinalExecutionStatus,
-            SignedTransactionView,
+            SignedTransactionView, TransactionEnvelopeView,
         },
     };
 
@@ -965,7 +972,7 @@ mod tests {
     fn outcome_view(transaction_outcome_id: CryptoHash) -> FinalExecutionOutcomeView {
         FinalExecutionOutcomeView {
             status: FinalExecutionStatus::SuccessValue(Vec::new()),
-            transaction: SignedTransactionView {
+            transaction: TransactionEnvelopeView::Signed(SignedTransactionView {
                 signer_id: "signer.testnet".parse().unwrap(),
                 public_key: near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
                 nonce: 1,
@@ -976,7 +983,7 @@ mod tests {
                 hash: CryptoHash::default(),
                 nonce_index: None,
                 nonce_mode: None,
-            },
+            }),
             transaction_outcome: ExecutionOutcomeWithIdView {
                 proof: Vec::new(),
                 block_hash: CryptoHash::default(),

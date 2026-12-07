@@ -290,6 +290,11 @@ pub fn verify_account_access_key(
                     near_jsonrpc_client::errors::JsonRpcServerError::HandlerError(
                         near_jsonrpc_primitives::types::query::RpcQueryError::UnknownAccessKey {
                             ..
+                        }
+                        // A funded `0u` account has no keys until its state init runs;
+                        // asking again won't change that.
+                        | near_jsonrpc_primitives::types::query::RpcQueryError::UninitializedAccount {
+                            ..
                         },
                     ),
                 ),
@@ -1564,13 +1569,45 @@ const METHODS_WITHOUT_GENERIC_SUCCESS_MESSAGE: &[&str] = &["ft_transfer", "ft_tr
 fn print_value_successful_transaction(
     transaction_info: near_primitives::views::FinalExecutionOutcomeView,
 ) -> String {
+    match transaction_info.transaction {
+        near_primitives::views::TransactionEnvelopeView::Signed(signed_tx_view) => {
+            print_value_successful_signed_transaction(signed_tx_view)
+        }
+        near_primitives::views::TransactionEnvelopeView::Unsigned(ecc_tx_view) => {
+            print_value_successful_ecc_transaction(ecc_tx_view)
+        }
+    }
+}
+
+fn print_value_successful_ecc_transaction(
+    ecc_transaction_info: near_primitives::views::EccTransactionView,
+) -> String {
     let mut info_str: String = String::from('\n');
-    for action in transaction_info.transaction.actions {
+    if ecc_transaction_info.state_init.is_some() {
+        info_str.push_str(&format!(
+            "\nThe external call carried a state init for universal account <{}>.",
+            ecc_transaction_info.contract_id,
+        ));
+    }
+    info_str.push_str(&format!(
+        "\nThe external call to <{}> was accepted ({} byte payload).",
+        ecc_transaction_info.contract_id,
+        ecc_transaction_info.payload.len(),
+    ));
+    info_str.push('\n');
+    info_str
+}
+
+fn print_value_successful_signed_transaction(
+    signed_transaction_info: near_primitives::views::SignedTransactionView,
+) -> String {
+    let mut info_str: String = String::from('\n');
+    for action in signed_transaction_info.actions {
         match action {
             near_primitives::views::ActionView::CreateAccount => {
                 info_str.push_str(&format!(
                     "\nNew account <{}> has been successfully created.",
-                    transaction_info.transaction.receiver_id,
+                    signed_transaction_info.receiver_id,
                 ));
             }
             near_primitives::views::ActionView::DeployContract { code: _ } => {
@@ -1586,17 +1623,17 @@ fn print_value_successful_transaction(
                     info_str.push_str(&format!(
                         "\nThe \"{}\" call to <{}> on behalf of <{}> succeeded.",
                         method_name,
-                        transaction_info.transaction.receiver_id,
-                        transaction_info.transaction.signer_id,
+                        signed_transaction_info.receiver_id,
+                        signed_transaction_info.signer_id,
                     ));
                 }
             }
             near_primitives::views::ActionView::Transfer { deposit } => {
                 info_str.push_str(&format!(
                     "\n<{}> has transferred {} to <{}> successfully.",
-                    transaction_info.transaction.signer_id,
+                    signed_transaction_info.signer_id,
                     deposit.exact_amount_display(),
-                    transaction_info.transaction.receiver_id,
+                    signed_transaction_info.receiver_id,
                 ));
             }
             near_primitives::views::ActionView::Stake {
@@ -1606,12 +1643,12 @@ fn print_value_successful_transaction(
                 if stake == near_token::NearToken::ZERO {
                     info_str.push_str(&format!(
                         "\nValidator <{}> successfully unstaked.",
-                        transaction_info.transaction.signer_id,
+                        signed_transaction_info.signer_id,
                     ));
                 } else {
                     info_str.push_str(&format!(
                         "\nValidator <{}> has successfully staked {}.",
-                        transaction_info.transaction.signer_id,
+                        signed_transaction_info.signer_id,
                         stake.exact_amount_display(),
                     ));
                 }
@@ -1622,19 +1659,19 @@ fn print_value_successful_transaction(
             } => {
                 info_str.push_str(&format!(
                     "\nAdded access key = {} to {}.",
-                    public_key, transaction_info.transaction.receiver_id,
+                    public_key, signed_transaction_info.receiver_id,
                 ));
             }
             near_primitives::views::ActionView::DeleteKey { public_key } => {
                 info_str.push_str(&format!(
                     "\nAccess key <{}> for account <{}> has been successfully deleted.",
-                    public_key, transaction_info.transaction.signer_id,
+                    public_key, signed_transaction_info.signer_id,
                 ));
             }
             near_primitives::views::ActionView::DeleteAccount { beneficiary_id: _ } => {
                 info_str.push_str(&format!(
                     "\nAccount <{}> has been successfully deleted.",
-                    transaction_info.transaction.signer_id,
+                    signed_transaction_info.signer_id,
                 ));
             }
             near_primitives::views::ActionView::Delegate {
@@ -1676,7 +1713,7 @@ fn print_value_successful_transaction(
             } => {
                 info_str.push_str(&format!(
                     "\nNew deterministic account <{}> has been successfully created.",
-                    transaction_info.transaction.receiver_id,
+                    signed_transaction_info.receiver_id,
                 ));
             }
             near_primitives::views::ActionView::TransferToGasKey {
@@ -1685,7 +1722,7 @@ fn print_value_successful_transaction(
             } => {
                 info_str.push_str(&format!(
                     "\n<{}> has transferred {} to gas key <{}> successfully.",
-                    transaction_info.transaction.signer_id,
+                    signed_transaction_info.signer_id,
                     deposit.exact_amount_display(),
                     public_key,
                 ));
@@ -1693,7 +1730,7 @@ fn print_value_successful_transaction(
             near_primitives::views::ActionView::WithdrawFromGasKey { public_key, amount } => {
                 info_str.push_str(&format!(
                     "\n<{}> has withdrawn {} from gas key <{}> successfully.",
-                    transaction_info.transaction.signer_id,
+                    signed_transaction_info.signer_id,
                     amount.exact_amount_display(),
                     public_key,
                 ));
@@ -1704,7 +1741,7 @@ fn print_value_successful_transaction(
             } => {
                 info_str.push_str(&format!(
                     "\nNew universal account <{}> has been successfully created.",
-                    transaction_info.transaction.receiver_id,
+                    signed_transaction_info.receiver_id,
                 ));
             }
         }
@@ -1997,6 +2034,14 @@ pub fn convert_action_error_to_cli_result(
             nonce_index,
             num_nonces
         )),
+        near_primitives::errors::ActionErrorKind::TotalNumberOfGasKeyNoncesRemovedExceeded {
+            number_of_nonces,
+            limit,
+        } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
+            "Error: Number of Gas Key nonces removed <{}> exceeded the per-receipt limit <{}>",
+            number_of_nonces,
+            limit
+        )),
         near_primitives::errors::ActionErrorKind::TotalPromiseInputSizeExceeded { size, limit } => {
             color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
                 "Error: The total size ({}) of the promise inputs exceeded the limit ({}).",
@@ -2019,6 +2064,12 @@ pub fn convert_action_error_to_cli_result(
             color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
                 "Error: Account <{}> is not initialized.",
                 account_id
+            ))
+        }
+        near_primitives::errors::ActionErrorKind::ReservedMethodName { method_name } => {
+            color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
+                "Error: Call to a protocol-reserved method name <{}>.",
+                method_name
             ))
         }
     }
@@ -2193,6 +2244,10 @@ pub fn convert_invalid_tx_error_to_cli_result(
                 near_primitives::errors::ActionsValidationError::WithdrawFromGasKeyNotAllowedInDelegate => {
                     color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: A WithdrawFromGasKey action is not allowed in a delegate action."))
                 },
+                near_primitives::errors::ActionsValidationError::TotalNumberOfGasKeyNoncesAddedExceeded { number_of_nonces, limit } => {
+                    color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The combined number of gas key nonces ({}) in one receipt exceeded the limit ({}).", number_of_nonces, limit))
+
+                },
                 near_primitives::errors::ActionsValidationError::TotalNumberOfStateInitKeysExceeded { number_of_keys, limit } => {
                     color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The combined number of state init access keys ({}) in one receipt exceeded the limit ({}).", number_of_keys, limit))
                 },
@@ -2214,6 +2269,7 @@ pub fn convert_invalid_tx_error_to_cli_result(
             near_primitives::errors::StorageError::StorageInconsistentState(message) => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The storage is in the inconsistent state: {}", message)),
             near_primitives::errors::StorageError::FlatStorageBlockNotSupported(message) => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The block is not supported by flat storage: {}", message)),
             near_primitives::errors::StorageError::MemTrieLoadingError(message) =>  color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The trie is not loaded in memory: {}", message)),
+            near_primitives::errors::StorageError::RecordingBudgetExceeded { limit } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The trie read would exceed the storage proof recording budget <{}>", limit)),
         },
         near_primitives::errors::InvalidTxError::ShardCongested { shard_id, congestion_level } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The shard ({shard_id}) is too congested ({congestion_level:.2}/1.00) and can't accept new transaction")),
         near_primitives::errors::InvalidTxError::ShardStuck { shard_id, missed_chunks } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The shard ({shard_id}) is {missed_chunks} blocks behind and can't accept new transaction until it will be in the sync")),
@@ -2233,6 +2289,29 @@ pub fn convert_invalid_tx_error_to_cli_result(
                 balance.exact_amount_display(),
                 cost.exact_amount_display()
             ))
+        }
+        near_primitives::errors::InvalidTxError::ContractNotFound { contract_id } => {
+            color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: Target account <{}> of ECC call doesn't exist or doesn't have a contract.", contract_id))
+        }
+        near_primitives::errors::InvalidTxError::ExternalCallChunkShareReached { share } => {
+            match share {
+                near_primitives::errors::ExternalCallChunkLimit::Compute { used, limit } => {
+                    color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
+                        "Error: Other external calls already in the chunk used <{}>, reaching their share <{}> of the chunk's compute limit.",
+                        used,
+                        limit
+                    ))
+                },
+                near_primitives::errors::ExternalCallChunkLimit::StorageProof { used, limit } => {
+                    color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!(
+                        "Error: Other external calls already in the chunk used <{}>, reaching their share <{}> of the chunk's storage proof limit.",
+                        used,
+                        limit
+                    ))
+                }
+           }
+
+
         }
     }
 }
@@ -2467,12 +2546,15 @@ pub fn print_transaction_status(
         );
     }
 
-    if transaction_info.transaction.actions.iter().any(|action| {
-        matches!(
-            action,
-            near_primitives::views::ActionView::FunctionCall { .. }
-        )
-    }) {
+    if let near_primitives::views::TransactionEnvelopeView::Signed(ref signed_tx_view) =
+        transaction_info.transaction
+        && signed_tx_view.actions.iter().any(|action| {
+            matches!(
+                action,
+                near_primitives::views::ActionView::FunctionCall { .. }
+            )
+        })
+    {
         tracing::info!(
             parent: &tracing::Span::none(),
             "Function execution logs:{}",
@@ -3377,6 +3459,8 @@ impl JsonRpcClientExt for near_jsonrpc_client::JsonRpcClient {
                 account_id: account_id.clone(),
                 method_name: function_name.to_owned(),
                 args: near_primitives::types::FunctionArgs::from(args),
+                // TODO(vsavchyn-dev): change a bit for `ECC` functionality
+                state_init: None,
             },
         };
 

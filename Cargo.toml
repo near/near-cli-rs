@@ -52,7 +52,6 @@ serde_json = "1.0.57"
 serde_with = "3.12.0"
 toml = "0.8"
 dirs = "6"
-shellexpand = "3"
 near-slip10 = { version = "0.4.7" }
 url = { version = "2", features = ["serde"] }
 open = "5"
@@ -75,12 +74,12 @@ bytesize = "1.1.0"
 prettytable = "0.10.0"
 textwrap = "0.16.1"
 
-near-crypto = "0.38.0"
-near-primitives = "0.38.0"
-near-jsonrpc-client = { version = "0.23.0", features = ["any"] }
-near-jsonrpc-primitives = "0.38.0"
-near-parameters = "0.38.0"
-near-socialdb-client = "0.17.0"
+near-crypto = "0.39.0"
+near-primitives = "0.39.0"
+near-jsonrpc-client = { version = "0.24.0", features = ["any"] }
+near-jsonrpc-primitives = "0.39.0"
+near-parameters = "0.39.0"
+near-socialdb-client = "0.18.0"
 
 near-ledger = { version = "0.9.4", optional = true }
 
@@ -129,7 +128,7 @@ aws-lc-rs = { version = "1.19.0", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-near-sandbox = "0.4.0"
+near-sandbox = "0.5.0"
 tokio-test = "0.4"
 tempfile = "3.10.1"
 insta = "1.40"
