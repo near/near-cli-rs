@@ -2551,9 +2551,9 @@ dependencies = [
 
 [[package]]
 name = "near-chain-configs"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3528bb26dfe8c2eea2b97bd38a26e08c5f7ee160a119bb6f5ca9007e53240246"
+checksum = "012a06eba3bd4640ad6d41c3f91596a5bf328fafb1158a1e957134af8105947d"
 dependencies = [
  "anyhow",
  "bytesize",
@@ -2644,9 +2644,9 @@ dependencies = [
 
 [[package]]
 name = "near-config-utils"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a88f5f42bd124f99de4694cadd40c61dcc742fe165b80a23531c0807f1053ef7"
+checksum = "f0fcee9de31eb397e8a135e6aab3ac7939492a19644bbd679fb4cd08f07e3d2a"
 dependencies = [
  "anyhow",
  "json_comments",
@@ -2656,9 +2656,9 @@ dependencies = [
 
 [[package]]
 name = "near-crypto"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a161e4f5dcb8e899bc5cf06abb7f2ed9111eb0ffd426bf2457b101584846fbe"
+checksum = "9afcfd8384e5513fdd01c575d44d90b4880bbd51fb7d08cc66713207075c638c"
 dependencies = [
  "aws-lc-rs",
  "blake2",
@@ -2684,9 +2684,9 @@ dependencies = [
 
 [[package]]
 name = "near-fmt"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1684ad95bb4dd6d9637816bd517e680d36d572df5a5d34541dbcff12eb19fb90"
+checksum = "7f5a87b4e144be8a4703d2410da307d2c4325271d1771171c4589df2cd25e554"
 dependencies = [
  "near-primitives-core",
 ]
@@ -2704,9 +2704,9 @@ dependencies = [
 
 [[package]]
 name = "near-indexer-primitives"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db205319ea0c440a24663e91901487d36e438405b45e3301068fca0bdc6af367"
+checksum = "3094b0b0ccfcf17b1ab86ebccd7c99da620939e2c6c9b561c53cfa14a5d0a182"
 dependencies = [
  "near-primitives",
  "serde",
@@ -2714,8 +2714,9 @@ dependencies = [
 
 [[package]]
 name = "near-jsonrpc-client"
-version = "0.23.0"
-source = "git+https://github.com/near/near-jsonrpc-client-rs?branch=chore%2Fupdate-2.15-draft#9a2dc81e076f8ac56eb6f5fa01ff6ac619460674"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18fb78b1461129d749fd6e65d0f9b2a8b3d1f684e583f17a616ae083f816de14"
 dependencies = [
  "borsh",
  "lazy_static",
@@ -2732,9 +2733,9 @@ dependencies = [
 
 [[package]]
 name = "near-jsonrpc-primitives"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "512c89324674a283d5222634c28ec7d9aea1dce8473f645a3e9173ff848bc0e0"
+checksum = "e9e7609129edabdd0b962c93ffa1cfa517b204c966238310330a25652fd54fe0"
 dependencies = [
  "arbitrary",
  "near-chain-configs",
@@ -2772,9 +2773,9 @@ dependencies = [
 
 [[package]]
 name = "near-parameters"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aab1795ccefd37b7c5cf4969efeb28d583275c6015a057aef88a9cfe2305f269"
+checksum = "994d7bafa13c163659060718112b783d27e8a87982d906ac6f3727b96ca346c0"
 dependencies = [
  "borsh",
  "enum-map",
@@ -2791,9 +2792,9 @@ dependencies = [
 
 [[package]]
 name = "near-primitives"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8fcc925b3a416285f72ab0553a6e5869cf9ac051d3c10e60ff065a9e5769fbf"
+checksum = "aab9c8dce24d3256af46e7698ceab31039d597fa17d951d6aae7d9060f08fd37"
 dependencies = [
  "arbitrary",
  "base64 0.21.7",
@@ -2833,9 +2834,9 @@ dependencies = [
 
 [[package]]
 name = "near-primitives-core"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91a2ebc7c6ba334bfab3a4fe5bc8f282f20f997e77f6bd1235fbba8591582837"
+checksum = "732e563853300b10a872ec1cfb70517979b2c717acd844dd8ea9485e74510e50"
 dependencies = [
  "arbitrary",
  "base64 0.21.7",
@@ -2878,15 +2879,15 @@ dependencies = [
 
 [[package]]
 name = "near-schema-checker-core"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae4a5b6be28b020386bd2fb5691d40ae9a7b80378cfccc0055e4b3beb3579d91"
+checksum = "dd4f97bd2713ea9ba64532bd253bbf053a2ebce169abda9c2560ba1efb05c8ef"
 
 [[package]]
 name = "near-schema-checker-lib"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c162a90b4769f455ba2d129ebf088a2d1a6362f0b4ed912eabf6c4eb1809b226"
+checksum = "e00b5f536ed55e883f69d16b49a8e6aa6ce3e88e6d8bf65c52922e2766f463c6"
 dependencies = [
  "near-schema-checker-core",
  "near-schema-checker-macro",
@@ -2894,9 +2895,9 @@ dependencies = [
 
 [[package]]
 name = "near-schema-checker-macro"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "117f76b7205907eefb7757ab9c8758ae071da2d00f23a490d831cf121cafe772"
+checksum = "64828309e6882a0ec7f6438f611b915834eda16003d5e00383a91441d352d9fc"
 
 [[package]]
 name = "near-slip10"
@@ -2911,8 +2912,9 @@ dependencies = [
 
 [[package]]
 name = "near-socialdb-client"
-version = "0.17.0"
-source = "git+https://github.com/near/near-socialdb-client-rs?branch=chore%2F2.15-rc1#cd3546a9111f332c09dfd29b2098d9f94be389c2"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7d4c5121d76e6041d8320c0eeed9654d356b513059df84708acfdae52c1c2e3"
 dependencies = [
  "eyre",
  "near-crypto",
@@ -2927,15 +2929,15 @@ dependencies = [
 
 [[package]]
 name = "near-stdx"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "590a3188c558fa799d7d48e18b52b1a6ab83a89b6a953756f75f515e287b9566"
+checksum = "8c1b8c8ae84b204a0e94b9fc2f4a1945b87bbb25addb14b8df56f322623d51b3"
 
 [[package]]
 name = "near-time"
-version = "0.39.0-rc.1"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947240444570430756238d27a2c253d78023cd523b9e19928a673005689055f8"
+checksum = "0632a6e60063552e99b237b6bda9f3f8aac2eb0e9b693398b54502b59f9847d0"
 dependencies = [
  "parking_lot",
  "serde",
