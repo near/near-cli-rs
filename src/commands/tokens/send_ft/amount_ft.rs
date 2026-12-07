@@ -186,32 +186,42 @@ impl FtTransferParamsContext {
 
             move |outcome_view, network_config| {
                 if let near_primitives::views::FinalExecutionStatus::SuccessValue(_) = outcome_view.status {
-                    for action in outcome_view.transaction.actions.clone() {
-                        if let near_primitives::views::ActionView::FunctionCall { method_name: _, args, gas: _, deposit: _ } = action
-                            && let Ok(ft_transfer) = serde_json::from_slice::<crate::types::ft_properties::FtTransfer>(&args)
-                                && let Ok(ft_balance) = super::get_ft_balance_for_account(
-                                    network_config,
-                                    &signer_account_id,
-                                    &ft_contract_account_id,
-                                    near_primitives::types::BlockId::Hash(outcome_view.receipts_outcome.last().expect("FT transfer should have at least one receipt outcome, but none was received").block_hash).into()
-                                ) {
-                                    let ft_transfer_amount = crate::types::ft_properties::FungibleToken::from_params_ft(
-                                        ft_transfer.amount,
-                                        ft_balance.decimals(),
-                                        ft_balance.symbol().to_string()
-                                    );
-                                    if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
-                                        tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
-                                            "<{signer_account_id}> has successfully transferred {ft_transfer_amount} (FT-contract: {ft_contract_account_id}) to <{receiver_account_id}>.\nRemaining balance: {ft_balance}",
-                                        ));
-                                    }
-                                    return Ok(());
-                                }
-                    }
-                    if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
-                        tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
-                            "<{signer_account_id}> has successfully transferred fungible tokens (FT-contract: {ft_contract_account_id}) to <{receiver_account_id}>.",
-                        ));
+                    match outcome_view.transaction {
+                        near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
+                            for action in signed_transaction_view.actions.clone() {
+                                if let near_primitives::views::ActionView::FunctionCall { method_name: _, args, gas: _, deposit: _ } = action
+                                    && let Ok(ft_transfer) = serde_json::from_slice::<crate::types::ft_properties::FtTransfer>(&args)
+                                        && let Ok(ft_balance) = super::get_ft_balance_for_account(
+                                            network_config,
+                                            &signer_account_id,
+                                            &ft_contract_account_id,
+                                            near_primitives::types::BlockId::Hash(outcome_view.receipts_outcome.last().expect("FT transfer should have at least one receipt outcome, but none was received").block_hash).into()
+                                        ) {
+                                            let ft_transfer_amount = crate::types::ft_properties::FungibleToken::from_params_ft(
+                                                ft_transfer.amount,
+                                                ft_balance.decimals(),
+                                                ft_balance.symbol().to_string()
+                                            );
+                                            if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
+                                                tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
+                                                    "<{signer_account_id}> has successfully transferred {ft_transfer_amount} (FT-contract: {ft_contract_account_id}) to <{receiver_account_id}>.\nRemaining balance: {ft_balance}",
+                                                ));
+                                            }
+                                            return Ok(());
+                                        }
+                            }
+                            if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
+                                tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
+                                    "<{signer_account_id}> has successfully transferred fungible tokens (FT-contract: {ft_contract_account_id}) to <{receiver_account_id}>.",
+                                ));
+                            }
+                            return Ok(());
+                        },
+                        near_primitives::views::TransactionEnvelopeView::Unsigned(ref _ecc_transaction_view) => {
+                            // TODO(vsavchyn-dev): Change to parsing ECC opaque bytes if we decide to
+                            // convert standard actions to ECC ones.
+                            return Err(color_eyre::eyre::eyre!("Error: Unexpected external contract call outcome for a signed transaction."));
+                        },
                     }
                 }
                 Ok(())
