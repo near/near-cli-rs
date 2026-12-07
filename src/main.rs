@@ -128,7 +128,8 @@ fn main() -> crate::common::CliResult {
                                     js_cmd_error.get(ContextKind::InvalidArg),
                                     Some(ContextValue::String(arg))
                                         if crate::common::is_cli_mode_flag(arg)
-                                );
+                                )
+                                && !is_legacy_command();
                             if js_cmd_error.kind() == ErrorKind::InvalidSubcommand
                                 || legacy_rejected_mode_flag
                             {
@@ -258,6 +259,17 @@ fn main() -> crate::common::CliResult {
     };
 
     cli_cmd.map(|_| ())
+}
+
+fn is_legacy_command() -> bool {
+    std::env::args()
+        .skip(1)
+        .find(|arg| !crate::common::is_cli_mode_flag(arg))
+        .is_some_and(|name| {
+            <crate::js_command_match::JsCmd as clap::CommandFactory>::command()
+                .find_subcommand(name)
+                .is_some()
+        })
 }
 
 /// Detect the old `construct-transaction <sender> <bare-account-id>` syntax and
