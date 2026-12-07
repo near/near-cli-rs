@@ -97,7 +97,7 @@ impl From<SignerAccountIdContext> for crate::commands::ActionContext {
                                             near_primitives::transaction::FunctionCallAction {
                                                 method_name: "create_account".to_string(),
                                                 args,
-                                                gas: near_primitives::gas::Gas::from_teragas(30),
+                                                gas: near_primitives::gas::Gas::from_teragas(80),
                                                 deposit: item
                                                     .account_properties
                                                     .initial_balance.into(),
