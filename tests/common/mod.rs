@@ -5,6 +5,7 @@ pub struct TestContext {
     pub sandbox: Sandbox,
     #[allow(dead_code)]
     pub temp_dir: tempfile::TempDir,
+    #[allow(dead_code)]
     pub config_home: std::path::PathBuf,
 }
 

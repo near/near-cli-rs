@@ -290,6 +290,11 @@ pub fn verify_account_access_key(
                     near_jsonrpc_client::errors::JsonRpcServerError::HandlerError(
                         near_jsonrpc_primitives::types::query::RpcQueryError::UnknownAccessKey {
                             ..
+                        }
+                        // A funded `0u` account has no keys until its state init runs;
+                        // asking again won't change that.
+                        | near_jsonrpc_primitives::types::query::RpcQueryError::UninitializedAccount {
+                            ..
                         },
                     ),
                 ),
