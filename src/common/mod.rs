@@ -2264,7 +2264,7 @@ pub fn convert_invalid_tx_error_to_cli_result(
             near_primitives::errors::StorageError::StorageInconsistentState(message) => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The storage is in the inconsistent state: {}", message)),
             near_primitives::errors::StorageError::FlatStorageBlockNotSupported(message) => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The block is not supported by flat storage: {}", message)),
             near_primitives::errors::StorageError::MemTrieLoadingError(message) =>  color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The trie is not loaded in memory: {}", message)),
-            near_primitives::errors::StorageError::RecordingBudgetExceeded { limit } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The trie read would exceed the storage proof recoding budget <{}>", limit)),
+            near_primitives::errors::StorageError::RecordingBudgetExceeded { limit } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The trie read would exceed the storage proof recording budget <{}>", limit)),
         },
         near_primitives::errors::InvalidTxError::ShardCongested { shard_id, congestion_level } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The shard ({shard_id}) is too congested ({congestion_level:.2}/1.00) and can't accept new transaction")),
         near_primitives::errors::InvalidTxError::ShardStuck { shard_id, missed_chunks } => color_eyre::eyre::Result::Err(color_eyre::eyre::eyre!("Error: The shard ({shard_id}) is {missed_chunks} blocks behind and can't accept new transaction until it will be in the sync")),
