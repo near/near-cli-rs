@@ -42,10 +42,9 @@
 ## Pull request proof
 
 Every PR description has a `## Proof` section, including docs, CI, and
-refactor PRs. [The PR proof check](.github/workflows/pr_proof.yml) fails
-when it is missing or empty. In it, give the tested revision, command or
-scenario, observed result, and relevant test results. For regressions, show
-the failure and corrected outcome on the base and PR revisions when practical.
+refactor PRs. In it, give the tested revision, command or scenario, observed
+result, and relevant test results. For regressions, show the failure and
+corrected outcome on the base and PR revisions when practical.
 
 Pick the evidence by what changed:
 
