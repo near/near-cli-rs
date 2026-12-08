@@ -1,0 +1,51 @@
+name: PR Proof
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  proof:
+    name: PR description has a Proof section
+    runs-on: ubuntu-latest
+    # Release PRs are opened by release-plz and carry the changelog instead.
+    if: github.event.pull_request.user.login != 'nearprotocol-ci'
+    steps:
+    - name: Check the PR description
+      env:
+        PR_BODY: ${{ github.event.pull_request.body }}
+      shell: python
+      run: |
+        import os, re, sys
+
+        body = re.sub(r"<!--.*?-->", "", os.environ.get("PR_BODY") or "", flags=re.S)
+        lines = body.splitlines()
+        heading = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+
+        start = level = None
+        for i, line in enumerate(lines):
+            m = heading.match(line)
+            if m and m.group(2).strip("*_: ").lower().startswith("proof"):
+                start, level = i + 1, len(m.group(1))
+                break
+
+        if start is None:
+            print("::error::The PR description has no `## Proof` section. "
+                  "See \"Pull request proof\" in AGENTS.md.")
+            sys.exit(1)
+
+        content = []
+        for line in lines[start:]:
+            m = heading.match(line)
+            if m and len(m.group(1)) <= level:
+                break
+            content.append(line)
+
+        if not "".join(content).strip():
+            print("::error::The `## Proof` section is empty. Give the tested "
+                  "revision, command or scenario, observed result, and test "
+                  "results. See \"Pull request proof\" in AGENTS.md.")
+            sys.exit(1)
+
+        print("Found a non-empty Proof section.")

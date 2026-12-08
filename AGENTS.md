@@ -41,24 +41,42 @@
 
 ## Pull request proof
 
-In **Proof**, give the tested revision, command or scenario, observed result,
-and relevant test results. For regressions, show the failure and corrected
-outcome on the base and PR revisions when practical. If a check is blocked,
-say where and give the reproduction command.
+Every PR description has a `## Proof` section, including docs, CI, and
+refactor PRs. [The PR proof check](.github/workflows/pr_proof.yml) fails
+when it is missing or empty. In it, give the tested revision, command or
+scenario, observed result, and relevant test results. For regressions, show
+the failure and corrected outcome on the base and PR revisions when practical.
 
-For visible CLI behavior, use the [tcut skill](https://github.com/AmanVarshney01/tcut/tree/main/skills/tcut)
-and the binary built from the PR revision. Install tcut with
-`bun add -g termcut` if needed. MP4 export needs FFmpeg.
+Pick the evidence by what changed:
+
+- **Visible CLI behavior** (prompts, menus, output, errors): attach a PNG of
+  the decisive state, recorded from the binary built at the PR revision.
+  Attach an MP4 as well when the flow is interactive. Record both with tcut
+  as described below.
+- **Internal behavior** such as RPC request construction or wire encoding:
+  show the focused assertion or fixture and its test result.
+- **Docs and CI**: show the rendered result, the workflow run, or the
+  commands you ran against the changed examples.
+
+Attach media with `gh pr create --attach proof.png --attach demo.mp4`, or
+`gh pr edit <number> --attach ...` for an open PR (GitHub CLI 2.99 or later).
+Keep recordings outside Git.
+
+When you can't build, record, or upload, the Proof section says which step
+was blocked and why, gives the command that reproduces the proof, and pastes
+the terminal output you do have in a code block.
+
+### Recording with tcut
+
+Use the [tcut skill](https://github.com/AmanVarshney01/tcut/tree/main/skills/tcut).
+Install tcut with `bun add -g termcut` if needed. MP4 export needs FFmpeg.
 
 - Script the shortest complete flow. Synchronize on distinctive app output
-  with `t.wait(pattern, { scope: "screen" })`. Take a PNG of the decisive state
-  with `t.snapshot("proof.png")`, plus a short MP4 when an interaction matters.
+  with `t.wait(pattern, { scope: "screen" })`. Take the PNG with
+  `t.snapshot("proof.png")`.
 - Use `scale: 2`, `fps: 30`, `JetBrainsMono Nerd Font Mono`, and an explicit theme.
   Enable `keys: true` for navigation. Allow about 300–500 ms after routine arrow
   steps, about a second at a decision, and 2–3 seconds on the result.
 - Rehearse with `tcut test demo.video.ts` and record with
   `tcut demo.video.ts --force`. Review the result, glyphs, pacing, and visible
-  data before attaching the media directly to the PR. Keep recordings outside Git.
-
-For changes to internal behavior such as RPC request construction or wire
-encoding, show the focused assertion or fixture and its test result.
+  data before attaching it.
