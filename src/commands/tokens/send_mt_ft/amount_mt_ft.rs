@@ -159,47 +159,57 @@ impl MtFtTransferParamsContext {
 
             move |outcome_view, network_config| {
                 if let near_primitives::views::FinalExecutionStatus::SuccessValue(_) = outcome_view.status {
-                    for action in outcome_view.transaction.actions.clone() {
-                        if let near_primitives::views::ActionView::FunctionCall { method_name: _, args, gas: _, deposit: _ } = action
-                            && let Ok(mt_ft_transfer) = serde_json::from_slice::<crate::types::mt_ft_properties::MtFtTransfer>(&args)
-                                && let Ok(mt_ft_balance_str) = tokio::runtime::Runtime::new()
-                                    .expect("Failed to create a new tokio runtime")
-                                    .block_on(
-                                        get_mt_ft_balance(
-                                            network_config,
-                                            &mt_contract,
-                                            &token_id,
-                                            &signer_account_id,
-                                            near_primitives::types::BlockId::Hash(outcome_view.receipts_outcome.last().expect("MT-FT transfer should have at least one receipt outcome, but none was received").block_hash).into()
-                                        )
-                                    )
-                                {
-                                    let ft_transfer_amount = crate::types::ft_properties::FungibleToken::from_params_ft(
-                                        mt_ft_transfer.amount,
-                                        mt_ft_metadata.decimals,
-                                        mt_ft_metadata.symbol.clone()
-                                    );
-                                    let remaining_balance = if let Ok(amount) = mt_ft_balance_str.parse::<u128>() {
-                                        crate::types::ft_properties::FungibleToken::from_params_ft(
-                                            amount,
-                                            mt_ft_metadata.decimals,
-                                            mt_ft_metadata.symbol.clone()
-                                        ).to_string()
-                                    } else {
-                                        "N/A".to_string()
-                                    };
-                                    if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
-                                        tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
-                                            "<{signer_account_id}> has successfully transferred {ft_transfer_amount} (MT-FT-contract: {mt_contract}, token ID: {token_id}) to <{receiver_account_id}>.\nRemaining balance: {remaining_balance}",
-                                        ));
-                                    }
-                                    return Ok(());
-                                }
-                    }
-                    if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
-                        tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
-                            "<{signer_account_id}> has successfully transferred fungible tokens (MT-FT-contract: {mt_contract}, token ID: {token_id}) to <{receiver_account_id}>.",
-                        ));
+                    match outcome_view.transaction {
+                        near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
+                            for action in signed_transaction_view.actions.clone() {
+                                if let near_primitives::views::ActionView::FunctionCall { method_name: _, args, gas: _, deposit: _ } = action
+                                    && let Ok(mt_ft_transfer) = serde_json::from_slice::<crate::types::mt_ft_properties::MtFtTransfer>(&args)
+                                        && let Ok(mt_ft_balance_str) = tokio::runtime::Runtime::new()
+                                            .expect("Failed to create a new tokio runtime")
+                                            .block_on(
+                                                get_mt_ft_balance(
+                                                    network_config,
+                                                    &mt_contract,
+                                                    &token_id,
+                                                    &signer_account_id,
+                                                    near_primitives::types::BlockId::Hash(outcome_view.receipts_outcome.last().expect("MT-FT transfer should have at least one receipt outcome, but none was received").block_hash).into()
+                                                )
+                                            )
+                                        {
+                                            let ft_transfer_amount = crate::types::ft_properties::FungibleToken::from_params_ft(
+                                                mt_ft_transfer.amount,
+                                                mt_ft_metadata.decimals,
+                                                mt_ft_metadata.symbol.clone()
+                                            );
+                                            let remaining_balance = if let Ok(amount) = mt_ft_balance_str.parse::<u128>() {
+                                                crate::types::ft_properties::FungibleToken::from_params_ft(
+                                                    amount,
+                                                    mt_ft_metadata.decimals,
+                                                    mt_ft_metadata.symbol.clone()
+                                                ).to_string()
+                                            } else {
+                                                "N/A".to_string()
+                                            };
+                                            if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
+                                                tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
+                                                    "<{signer_account_id}> has successfully transferred {ft_transfer_amount} (MT-FT-contract: {mt_contract}, token ID: {token_id}) to <{receiver_account_id}>.\nRemaining balance: {remaining_balance}",
+                                                ));
+                                            }
+                                            return Ok(());
+                                        }
+                            }
+                            if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
+                                tracing_indicatif::suspend_tracing_indicatif(|| eprintln!(
+                                    "<{signer_account_id}> has successfully transferred fungible tokens (MT-FT-contract: {mt_contract}, token ID: {token_id}) to <{receiver_account_id}>.",
+                                ));
+                            }
+                            return Ok(());
+                        },
+                        near_primitives::views::TransactionEnvelopeView::Unsigned(ref _ecc_transaction_view) => {
+                            // TODO: Change to parsing ECC opaque bytes if we decide to
+                            // convert standard actions to ECC ones.
+                            return Err(color_eyre::eyre::eyre!("Error: Unexpected external contract call outcome for a signed transaction."));
+                        }
                     }
                 }
                 Ok(())
