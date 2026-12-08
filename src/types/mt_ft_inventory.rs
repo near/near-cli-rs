@@ -177,6 +177,7 @@ pub async fn get_mt_ft_balance(
                     account_id: mt_contract.clone(),
                     method_name: "mt_balance_of".to_string(),
                     args: near_primitives::types::FunctionArgs::from(args),
+                    state_init: None,
                 }
             }
         )

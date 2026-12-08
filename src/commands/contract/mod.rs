@@ -88,6 +88,7 @@ pub async fn get_contract_abi(
                     account_id: account_id.clone(),
                     method_name: "__contract_abi".to_owned(),
                     args: near_primitives::types::FunctionArgs::from(vec![]),
+                    state_init: None,
                 },
             })
             .await;

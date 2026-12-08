@@ -97,7 +97,7 @@ impl From<SignerAccountIdContext> for crate::commands::ActionContext {
                                             near_primitives::transaction::FunctionCallAction {
                                                 method_name: "create_account".to_string(),
                                                 args,
-                                                gas: near_primitives::gas::Gas::from_teragas(30),
+                                                gas: near_primitives::gas::Gas::from_teragas(80),
                                                 deposit: item
                                                     .account_properties
                                                     .initial_balance.into(),
@@ -135,11 +135,19 @@ impl From<SignerAccountIdContext> for crate::commands::ActionContext {
                 let credentials_home_dir = global_context.config.credentials_home_dir.clone();
 
                 move |outcome_view, _network_config| {
-                    crate::common::update_used_account_list_as_signer(
-                        &credentials_home_dir,
-                        &outcome_view.transaction.receiver_id,
-                    );
-                    Ok(())
+                    match outcome_view.transaction {
+                        near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
+                            crate::common::update_used_account_list_as_signer(
+                                &credentials_home_dir,
+                                &signed_transaction_view.receiver_id,
+                            );
+                            Ok(())
+                        },
+                        near_primitives::views::TransactionEnvelopeView::Unsigned(ref _ecc_transaction_view) => {
+                            Err(color_eyre::eyre::eyre!("Error: Unexpected external contract call outcome for a signed transaction."))
+                        }
+                    }
+
                 }
             });
 

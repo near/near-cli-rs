@@ -543,6 +543,7 @@ pub async fn get_contract_source_metadata(
                 account_id: account_id.clone(),
                 method_name: "contract_source_metadata".to_owned(),
                 args: near_primitives::types::FunctionArgs::from(vec![]),
+                state_init: None,
             },
         };
 
