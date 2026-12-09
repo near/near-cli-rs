@@ -274,24 +274,28 @@ struct SignFinalizeRequest<'a> {
 fn finalize_signed_payload(
     request: SignFinalizeRequest<'_>,
 ) -> color_eyre::eyre::Result<super::SignedTransactionOrSignedDelegateAction> {
-    let mut actions = request.prepopulated.actions;
-    if request.prepend_key_only_state_init {
-        actions.insert(
-            0,
-            build_key_only_universal_state_init_action(request.public_key),
-        );
-    }
-
     let mut unsigned_transaction = TransactionV0 {
         public_key: request.public_key.clone(),
         block_hash: request.block_hash,
         nonce: request.nonce_resolution.nonce(),
         signer_id: request.prepopulated.signer_id,
         receiver_id: request.prepopulated.receiver_id,
-        actions,
+        actions: request.prepopulated.actions,
     };
 
     (request.on_before_signing_callback)(&mut unsigned_transaction, request.network_config)?;
+
+    if request.prepend_key_only_state_init
+        && !matches!(
+            unsigned_transaction.actions.first(),
+            Some(near_primitives::transaction::Action::UniversalStateInit(_))
+        )
+    {
+        unsigned_transaction.actions.insert(
+            0,
+            build_key_only_universal_state_init_action(request.public_key),
+        );
+    }
 
     let unsigned_transaction =
         super::build_unsigned_transaction(unsigned_transaction, request.nonce_resolution);
@@ -486,5 +490,64 @@ pub fn sign_transaction_with_software_key(
                 suppress_function_return_value: previous_context.suppress_function_return_value,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use near_primitives::transaction::Action;
+
+    #[test]
+    fn finalize_signed_payload_preserves_state_init_when_callback_replaces_actions() {
+        let secret_key = near_crypto::SecretKey::from_random(near_crypto::KeyType::MLDSA65);
+        let public_key = secret_key.public_key();
+        let account_id = crate::common::derive_key_only_universal_account_id(&public_key);
+        let network_config = crate::config::Config::default()
+            .network_connection
+            .get("testnet")
+            .expect("testnet network config should exist")
+            .clone();
+
+        let on_before_signing_callback: crate::commands::OnBeforeSigningCallback =
+            std::sync::Arc::new(|unsigned_tx, _| {
+                unsigned_tx.actions = vec![Action::Transfer(
+                    near_primitives::transaction::TransferAction {
+                        deposit: near_token::NearToken::from_yoctonear(1),
+                    },
+                )];
+                Ok(())
+            });
+        let on_after_signing_callback: crate::commands::OnAfterSigningCallback =
+            std::sync::Arc::new(|_, _| Ok(()));
+
+        let signed = finalize_signed_payload(SignFinalizeRequest {
+            prepopulated: crate::commands::PrepopulatedTransaction {
+                signer_id: account_id.clone(),
+                receiver_id: account_id,
+                actions: vec![],
+            },
+            public_key: &public_key,
+            private_key: secret_key,
+            nonce_resolution: super::super::NonceResolution::Plain { nonce: 101 },
+            block_hash: near_primitives::hash::CryptoHash::default(),
+            block_height: 100,
+            prepend_key_only_state_init: true,
+            sign_as_delegate_action: false,
+            meta_transaction_valid_for: None,
+            network_config: &network_config,
+            on_before_signing_callback: &on_before_signing_callback,
+            on_after_signing_callback: &on_after_signing_callback,
+        })
+        .expect("finalize_signed_payload should succeed");
+
+        let super::super::SignedTransactionOrSignedDelegateAction::SignedTransaction(tx) = signed
+        else {
+            panic!("expected SignedTransaction");
+        };
+        let actions = tx.transaction.actions();
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(actions[0], Action::UniversalStateInit(_)));
+        assert!(matches!(actions[1], Action::Transfer(_)));
     }
 }
