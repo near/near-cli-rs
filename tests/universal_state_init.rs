@@ -639,6 +639,48 @@ async fn test_universal_state_init_execute_initializes_uninitialized_and_skips_i
         "retry submitted a second tx: {second_stderr}"
     );
 
+    let offline = near_cmd(&ctx.config_home)
+        .args([
+            "--offline",
+            "contract",
+            "universal-state-init",
+            "no-code",
+            "no-data",
+            "with-access-keys",
+            &mldsa_pk.to_string(),
+            "execute",
+            "0.1 NEAR",
+            "sign-as",
+            funder.account_id.as_str(),
+            "network-config",
+            "sandbox",
+            "sign-later",
+            "--signer-public-key",
+            DUMMY_PUBLIC_KEY,
+            "--nonce",
+            "1",
+            "--block-hash",
+            DUMMY_BLOCK_HASH,
+            "display",
+        ])
+        .output()?;
+    let offline_stderr = String::from_utf8_lossy(&offline.stderr);
+    assert!(
+        offline.status.success(),
+        "offline execute failed: {offline_stderr}"
+    );
+    assert!(
+        !offline_stderr.contains("is already initialized"),
+        "offline execute queried RPC: {offline_stderr}"
+    );
+    let offline_tx = extract_unsigned_tx(&String::from_utf8_lossy(&offline.stdout));
+    assert_eq!(offline_tx.receiver_id, universal_id);
+    assert_eq!(offline_tx.actions.len(), 1);
+    assert!(matches!(
+        offline_tx.actions[0],
+        Action::UniversalStateInit(_)
+    ));
+
     Ok(())
 }
 

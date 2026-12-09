@@ -811,34 +811,37 @@ impl From<SignerAccountIdContext> for crate::commands::ActionContext {
     fn from(item: SignerAccountIdContext) -> Self {
         let signer_id = item.signer_account_id.clone();
         let receiver_id = item.receiver_account_id.clone();
+        let offline = item.global_context.offline;
 
         let get_prepopulated_transaction_after_getting_network_callback: crate::commands::GetPrepopulatedTransactionAfterGettingNetworkCallback =
             std::sync::Arc::new({
                 move |network_config| {
-                    use crate::common::{JsonRpcClientExt as _, RpcQueryResponseExt as _};
-                    let receiver_id = &item.receiver_account_id;
-                    let result = network_config
-                        .json_rpc_client()
-                        .blocking_call_view_account(
-                            receiver_id,
-                            near_primitives::types::Finality::Final.into(),
-                        );
-                    // A funded 0u account exists in RPC as Uninitialized and still needs
-                    // UniversalStateInit; only skip when already initialized.
-                    if let Ok(response) = result
-                        && let Ok(account_view) = response.account_view()
-                        && account_view.state.is_initialized()
-                    {
-                        eprintln!(
-                            "\nUniversal account <{}> is already initialized on <{}> network. No transaction needed.",
-                            receiver_id,
-                            network_config.network_name,
-                        );
-                        return Ok(crate::commands::PrepopulatedTransaction {
-                            signer_id: item.signer_account_id.clone(),
-                            receiver_id: item.receiver_account_id.clone(),
-                            actions: vec![],
-                        });
+                    if !offline {
+                        use crate::common::{JsonRpcClientExt as _, RpcQueryResponseExt as _};
+                        let receiver_id = &item.receiver_account_id;
+                        let result = network_config
+                            .json_rpc_client()
+                            .blocking_call_view_account(
+                                receiver_id,
+                                near_primitives::types::Finality::Final.into(),
+                            );
+                        // A funded 0u account exists in RPC as Uninitialized and still needs
+                        // UniversalStateInit; only skip when already initialized.
+                        if let Ok(response) = result
+                            && let Ok(account_view) = response.account_view()
+                            && account_view.state.is_initialized()
+                        {
+                            eprintln!(
+                                "\nUniversal account <{}> is already initialized on <{}> network. No transaction needed.",
+                                receiver_id,
+                                network_config.network_name,
+                            );
+                            return Ok(crate::commands::PrepopulatedTransaction {
+                                signer_id: item.signer_account_id.clone(),
+                                receiver_id: item.receiver_account_id.clone(),
+                                actions: vec![],
+                            });
+                        }
                     }
                     Ok(crate::commands::PrepopulatedTransaction {
                         signer_id: item.signer_account_id.clone(),
