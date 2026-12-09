@@ -2333,6 +2333,7 @@ near staking \
 
 - [as-read-only](#as-read-only---Calling-a-view-method)
 - [as-transaction](#as-transaction---Calling-a-change-method)
+- [as-external-call](#as-external-call---Sending-an-external-contract-call-NEP-667-with-no-signer)
 
 ##### as-read-only - Calling a view method
 
@@ -2429,6 +2430,68 @@ near contract \
 <a href="https://asciinema.org/a/6yYpaiRUa3b80P5ECGeX9SnLy?autoplay=1&t=1&speed=2">
     <img src="https://asciinema.org/a/6yYpaiRUa3b80P5ECGeX9SnLy.png" width="836"/>
 </a>
+</details>
+
+##### as-external-call - Sending an external contract call (NEP-667), with no signer
+
+An external contract call ([NEP-667](https://github.com/near/NEPs/pull/667)) runs the contract's `__external_call` method with the given payload. It has no signer: the contract checks the payload (usually a signature and a nonce) and pays for the call itself if it accepts it. Its run is limited to 20 Tgas, and the whole call, state init included, to 20 KiB.
+
+The payload is passed to the contract as is. `json-args` re-serializes the JSON, so for a payload that someone signed, use `base64-args` or `file-args`.
+
+Before sending, the CLI always dry-runs the call with a view call of `__external_call`. If the contract refuses it, the CLI prints the reason (`EXTERNAL_CALL_REFUSED`) and the logs of the run, and does not send the call. A call that the dry run accepts can still be refused or dropped by the chunk producer, which runs it again on newer state. The node then times out and does not include the call.
+
+For an uninitialized universal account (`0u...`), the call can carry the account's state init (borsh-serialized, base64-encoded) with `--state-init`. It must be the state init this account ID is derived from.
+
+`display` prints the call serialized as base64 instead of sending it. You can send it with the `send_tx` JSON RPC method, in the `external_call_base64` field.
+
+To run this command, type the following in the terminal command line:
+```txt
+near contract \
+    call-function \
+    as-external-call wallet.test.near \
+    text-args yes \
+    network-config sandbox \
+    send
+```
+
+<details><summary><i>The result of this command will be as follows:</i></summary>
+
+```txt
+├  Dry run logs:
+│    accepted payload
+│
+├  The contract accepts the external call in a dry run.
+├  Transaction Execution Info:
+│    Gas used: 1.3 Tgas
+│    Transaction fee: 0.0001222948031017 NEAR
+│    Transaction ID: CoUZefVGguqLQcdrNUbLK3uquPgzmZNBnXgDq5D7kMp5
+│    To see the transaction in the transaction explorer, please open this url in your browser:
+│    http://127.0.0.1:3931/transactions/CoUZefVGguqLQcdrNUbLK3uquPgzmZNBnXgDq5D7kMp5
+│
+├  Function execution logs:
+│    Logs [wallet.test.near]:
+│      accepted payload
+│
+
+Function execution return value (printed to stdout):
+"ok"
+
+
+The external call to <wallet.test.near> was accepted (3 byte payload).
+```
+</details>
+
+<details><summary><i>The result of a call the contract refuses:</i></summary>
+
+```txt
+├  Dry run logs:
+│    checking payload
+│
+
+Error:
+   0: The contract refused the external call in a dry run (EXTERNAL_CALL_REFUSED), so it was not sent:
+      Smart contract panicked: refused by contract
+```
 </details>
 
 #### deploy - Add a new contract code
