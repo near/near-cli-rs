@@ -2,6 +2,7 @@ pub mod add_action_last;
 mod add_action_level;
 pub mod skip_action;
 pub mod state_init_receiver;
+pub mod universal_state_init_receiver;
 
 use add_action_level::impl_add_action_level;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
@@ -68,12 +69,19 @@ impl ConstructTransaction {
 #[strum_discriminants(derive(EnumMessage, EnumIter))]
 /// How would you like to specify the receiver?
 pub enum ReceiverMode {
-    #[strum_discriminants(strum(message = "receiver-id  - Specify receiver account ID directly"))]
+    #[strum_discriminants(strum(
+        message = "receiver-id          - Specify receiver account ID directly"
+    ))]
     ReceiverId(DirectReceiver),
     #[strum_discriminants(strum(
-        message = "state-init  - Derive receiver ID from deterministic StateInit (NEP-616)"
+        message = "state-init           - Derive receiver ID from deterministic StateInit (NEP-616)"
     ))]
     StateInit(self::state_init_receiver::StateInitReceiver),
+    #[strum_discriminants(strum(
+        message = "universal-state-init - Derive receiver ID from universal StateInit (NEP-655)"
+    ))]
+    /// Derive receiver ID from universal StateInit (NEP-655)
+    UniversalStateInit(self::universal_state_init_receiver::UniversalStateInitReceiver),
 }
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]

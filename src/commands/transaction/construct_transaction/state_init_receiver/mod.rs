@@ -5,7 +5,7 @@ use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 #[interactive_clap(context = super::ConstructTransactionSenderContext)]
 pub struct StateInitReceiver {
     #[interactive_clap(subcommand)]
-    state_init: StateInitModeCommand,
+    pub state_init: StateInitModeCommand,
 }
 
 #[derive(Debug, EnumDiscriminants, Clone, interactive_clap::InteractiveClap)]
@@ -205,7 +205,7 @@ pub struct StateInitFromJson {
     /// Enter the JSON-serialized StateInit:
     pub state_init_json: String,
     #[interactive_clap(named_arg)]
-    deposit: Deposit,
+    pub deposit: Deposit,
 }
 
 #[derive(Debug, Clone)]

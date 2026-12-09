@@ -21,11 +21,6 @@ impl TransactionInfoContext {
         previous_context: crate::GlobalContext,
         scope: &<TransactionInfo as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        use super::construct_transaction::{
-            CliConstructTransaction, CliDirectReceiver, CliReceiverMode, add_action_1, skip_action,
-        };
-        use super::{CliTransactionActions, CliTransactionCommands};
-
         let on_after_getting_network_callback: crate::network::OnAfterGettingNetworkCallback =
             std::sync::Arc::new({
                 let tx_hash: near_primitives::hash::CryptoHash = scope.transaction_hash.into();
@@ -76,57 +71,15 @@ impl TransactionInfoContext {
 
                     unwrap_delegate_action(&mut prepopulated_transaction)?;
 
-                    let cmd =
-                        crate::commands::CliTopLevelCommand::Transaction(CliTransactionCommands {
-                            transaction_actions: Some(CliTransactionActions::ConstructTransaction(
-                                CliConstructTransaction {
-                                    sender_account_id: Some(
-                                        prepopulated_transaction.signer_id.into(),
-                                    ),
-                                    receiver: Some(CliReceiverMode::ReceiverId(
-                                        CliDirectReceiver {
-                                            receiver_account_id: Some(
-                                                prepopulated_transaction.receiver_id.clone().into(),
-                                            ),
-                                            next_actions: None,
-                                        },
-                                    )),
-                                },
-                            )),
-                        });
-                    let mut cmd_cli_args = cmd.to_cli_args();
-
-                    for transaction_action in prepopulated_transaction.actions {
-                        let next_actions = add_action_1::CliNextAction::AddAction(
-                            add_action_1::add_action::CliAddAction {
-                                action: action_transformation(
-                                    transaction_action,
-                                    prepopulated_transaction.receiver_id.clone(),
-                                    network_config,
-                                    near_primitives::types::BlockReference::BlockId(
-                                        near_primitives::types::BlockId::Hash(
-                                            query_view_transaction_status
-                                                .transaction_outcome
-                                                .block_hash,
-                                        ),
-                                    ),
-                                )?,
-                            },
-                        );
-                        cmd_cli_args.extend(next_actions.to_cli_args());
-                    }
-
-                    let skip_action = add_action_1::CliNextAction::Skip(skip_action::CliSkipAction {
-                        network_config: Some(
-                            skip_action::ClapNamedArgNetworkForTransactionArgsForSkipAction::NetworkConfig(
-                                crate::network_for_transaction::CliNetworkForTransactionArgs {
-                                    network_name: Some(network_config.network_name.clone()),
-                                    transaction_signature_options: None,
-                                },
+                    let cmd_cli_args = build_reconstructed_cli_args(
+                        prepopulated_transaction,
+                        network_config,
+                        near_primitives::types::BlockReference::BlockId(
+                            near_primitives::types::BlockId::Hash(
+                                query_view_transaction_status.transaction_outcome.block_hash,
                             ),
                         ),
-                    });
-                    cmd_cli_args.extend(skip_action.to_cli_args());
+                    )?;
 
                     let near_cli_exec_path = crate::common::get_near_exec_path();
                     if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe =
@@ -156,6 +109,136 @@ impl From<TransactionInfoContext> for crate::network::NetworkContext {
     fn from(item: TransactionInfoContext) -> Self {
         item.0
     }
+}
+
+fn build_reconstructed_cli_args(
+    prepopulated_transaction: crate::commands::PrepopulatedTransaction,
+    network_config: &crate::config::NetworkConfig,
+    block_reference: near_primitives::types::BlockReference,
+) -> color_eyre::eyre::Result<Vec<String>> {
+    use super::construct_transaction::{
+        CliConstructTransaction, CliDirectReceiver, CliReceiverMode, add_action_1, skip_action,
+        state_init_receiver, universal_state_init_receiver,
+    };
+    use super::{CliTransactionActions, CliTransactionCommands};
+
+    let receiver_id = prepopulated_transaction.receiver_id.clone();
+    let mut actions = prepopulated_transaction.actions.into_iter();
+
+    let (receiver_mode, remaining_actions): (CliReceiverMode, Vec<_>) = match actions.next() {
+        Some(near_primitives::transaction::Action::UniversalStateInit(action)) => {
+            let derived_id =
+                near_primitives::utils::derive_universal_account_id(&action.state_init);
+            if derived_id != receiver_id {
+                color_eyre::eyre::bail!(
+                    "Cannot reconstruct UniversalStateInit transaction: receiver <{receiver_id}> does not match derived universal account ID <{derived_id}>"
+                );
+            }
+            let state_init =
+                near_primitives::universal_state_init::UniversalStateInit::from_raw_strict(
+                    &action.state_init,
+                )
+                .map_err(|err| {
+                    color_eyre::eyre::eyre!(
+                        "Cannot reconstruct UniversalStateInit transaction: {err}"
+                    )
+                })?;
+            let state_init_json = serde_json::to_string(&state_init)
+                .wrap_err("Failed to serialize UniversalStateInit to JSON")?;
+            let mode = CliReceiverMode::UniversalStateInit(
+                universal_state_init_receiver::CliUniversalStateInitReceiver {
+                    state_init: Some(
+                        universal_state_init_receiver::CliUniversalStateInitModeCommand::FromJson(
+                            universal_state_init_receiver::CliStateInitFromJson {
+                                state_init_json: Some(state_init_json),
+                                deposit: Some(
+                                    universal_state_init_receiver::ClapNamedArgDepositForStateInitFromJson::Deposit(
+                                        universal_state_init_receiver::CliDeposit {
+                                            deposit: Some(action.deposit.into()),
+                                            next_actions: None,
+                                        },
+                                    ),
+                                ),
+                            },
+                        ),
+                    ),
+                },
+            );
+            (mode, actions.collect())
+        }
+        Some(near_primitives::transaction::Action::DeterministicStateInit(action)) => {
+            let derived_id =
+                near_primitives::utils::derive_near_deterministic_account_id(&action.state_init);
+            if derived_id != receiver_id {
+                color_eyre::eyre::bail!(
+                    "Cannot reconstruct DeterministicStateInit transaction: receiver <{receiver_id}> does not match derived deterministic account ID <{derived_id}>"
+                );
+            }
+            let state_init_json = serde_json::to_string(&action.state_init)
+                .wrap_err("Failed to serialize DeterministicAccountStateInit to JSON")?;
+            let mode = CliReceiverMode::StateInit(state_init_receiver::CliStateInitReceiver {
+                state_init: Some(state_init_receiver::CliStateInitModeCommand::FromJson(
+                    state_init_receiver::CliStateInitFromJson {
+                        state_init_json: Some(state_init_json),
+                        deposit: Some(
+                            state_init_receiver::ClapNamedArgDepositForStateInitFromJson::Deposit(
+                                state_init_receiver::CliDeposit {
+                                    deposit: Some(action.deposit.into()),
+                                    next_actions: None,
+                                },
+                            ),
+                        ),
+                    },
+                )),
+            });
+            (mode, actions.collect())
+        }
+        first_action => {
+            let mode = CliReceiverMode::ReceiverId(CliDirectReceiver {
+                receiver_account_id: Some(receiver_id.clone().into()),
+                next_actions: None,
+            });
+            let remaining = first_action.into_iter().chain(actions).collect();
+            (mode, remaining)
+        }
+    };
+
+    let cmd = crate::commands::CliTopLevelCommand::Transaction(CliTransactionCommands {
+        transaction_actions: Some(CliTransactionActions::ConstructTransaction(
+            CliConstructTransaction {
+                sender_account_id: Some(prepopulated_transaction.signer_id.into()),
+                receiver: Some(receiver_mode),
+            },
+        )),
+    });
+    let mut cmd_cli_args = cmd.to_cli_args();
+
+    for transaction_action in remaining_actions {
+        let next_actions =
+            add_action_1::CliNextAction::AddAction(add_action_1::add_action::CliAddAction {
+                action: action_transformation(
+                    transaction_action,
+                    receiver_id.clone(),
+                    network_config,
+                    block_reference.clone(),
+                )?,
+            });
+        cmd_cli_args.extend(next_actions.to_cli_args());
+    }
+
+    let skip_action = add_action_1::CliNextAction::Skip(skip_action::CliSkipAction {
+        network_config: Some(
+            skip_action::ClapNamedArgNetworkForTransactionArgsForSkipAction::NetworkConfig(
+                crate::network_for_transaction::CliNetworkForTransactionArgs {
+                    network_name: Some(network_config.network_name.clone()),
+                    transaction_signature_options: None,
+                },
+            ),
+        ),
+    });
+    cmd_cli_args.extend(skip_action.to_cli_args());
+
+    Ok(cmd_cli_args.into())
 }
 
 fn unwrap_delegate_action(
@@ -375,14 +458,12 @@ fn action_transformation(
                 }
             )))
         }
-        Action::DeterministicStateInit(_deterministic_state_action) => {
-            // TODO: impl
-            Err(color_eyre::eyre::eyre!("Deterministic state init is not yet implemented"))
-        }
-        Action::UniversalStateInit(_universal_state_action) => {
-            // TODO: impl
-            Err(color_eyre::eyre::eyre!("Universal state init is not yet implemented"))
-        }
+        Action::DeterministicStateInit(_) => Err(color_eyre::eyre::eyre!(
+            "DeterministicStateInit can only be reconstructed when it is the first action in the transaction."
+        )),
+        Action::UniversalStateInit(_) => Err(color_eyre::eyre::eyre!(
+            "UniversalStateInit can only be reconstructed when it is the first action in the transaction."
+        )),
         Action::TransferToGasKey(_) | Action::WithdrawFromGasKey(_) => {
             // TODO: impl
             Err(color_eyre::eyre::eyre!("Gas key actions are not yet supported in transaction reconstruction"))
@@ -739,6 +820,218 @@ mod tests {
         assert!(args.contains(&"receiver.near".to_owned()));
         assert!(args.contains(&"method".to_owned()));
         assert!(args.contains(&public_key.to_string()));
+    }
+
+    #[derive(Debug, clap::Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        #[allow(dead_code)]
+        cmd: crate::commands::CliTopLevelCommand,
+    }
+
+    fn reconstruct_tx(
+        tx: crate::commands::PrepopulatedTransaction,
+    ) -> color_eyre::eyre::Result<Vec<String>> {
+        let config = crate::config::Config::default();
+        let network_config = config.network_connection.values().next().unwrap();
+        build_reconstructed_cli_args(
+            tx,
+            network_config,
+            near_primitives::types::BlockReference::Finality(
+                near_primitives::types::Finality::Final,
+            ),
+        )
+    }
+
+    #[test]
+    fn reconstructs_universal_state_init_and_followup_actions() {
+        use clap::Parser;
+        use near_primitives::action::{GlobalContractIdentifier, UniversalStateInitAction};
+        use near_primitives::hash::CryptoHash;
+        use near_primitives::universal_state_init::{UniversalStateInit, UniversalStateInitV1};
+
+        let state_init = UniversalStateInit::V1(UniversalStateInitV1 {
+            code: Some(GlobalContractIdentifier::CodeHash(CryptoHash([0x22; 32]))),
+            data: std::collections::BTreeMap::from([(b"key".to_vec(), b"value".to_vec())]),
+            access_keys: std::collections::BTreeSet::from([near_crypto::PublicKeyHandle::MlDsa65(
+                near_crypto::MlDsa65PublicKeyHandle([0x11; 32]),
+            )]),
+        });
+        let raw = state_init.to_raw();
+        let receiver_id = near_primitives::utils::derive_universal_account_id(&raw);
+
+        let args = reconstruct_tx(crate::commands::PrepopulatedTransaction {
+            signer_id: "sender.near".parse().unwrap(),
+            receiver_id: receiver_id.clone(),
+            actions: vec![
+                Action::UniversalStateInit(Box::new(UniversalStateInitAction {
+                    state_init: raw,
+                    deposit: near_token::NearToken::from_near(1),
+                })),
+                Action::Transfer(near_primitives::transaction::TransferAction {
+                    deposit: near_token::NearToken::from_millinear(500),
+                }),
+            ],
+        })
+        .unwrap();
+
+        assert_eq!(
+            &args[..6],
+            [
+                "transaction",
+                "construct-transaction",
+                "sender.near",
+                "universal-state-init",
+                "from-json",
+                &serde_json::to_string(&state_init).unwrap(),
+            ]
+        );
+        assert_eq!(&args[6..8], ["deposit", "1 NEAR"]);
+        assert_eq!(&args[8..11], ["add-action", "transfer", "0.5 NEAR"]);
+        assert_eq!(args[11], "skip");
+
+        let parsed =
+            TestCli::try_parse_from(std::iter::once("near".to_owned()).chain(args.iter().cloned()));
+        assert!(
+            parsed.is_ok(),
+            "failed to parse reconstructed args: {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn reconstructs_deterministic_state_init() {
+        use clap::Parser;
+        use near_primitives::action::{DeterministicStateInitAction, GlobalContractIdentifier};
+        use near_primitives::deterministic_account_id::{
+            DeterministicAccountStateInit, DeterministicAccountStateInitV1,
+        };
+        use near_primitives::hash::CryptoHash;
+
+        let state_init = DeterministicAccountStateInit::V1(DeterministicAccountStateInitV1 {
+            code: GlobalContractIdentifier::CodeHash(CryptoHash([0x22; 32])),
+            data: std::collections::BTreeMap::from([(b"key".to_vec(), b"value".to_vec())]),
+        });
+        let receiver_id = near_primitives::utils::derive_near_deterministic_account_id(&state_init);
+
+        let args = reconstruct_tx(crate::commands::PrepopulatedTransaction {
+            signer_id: "sender.near".parse().unwrap(),
+            receiver_id,
+            actions: vec![Action::DeterministicStateInit(Box::new(
+                DeterministicStateInitAction {
+                    state_init: state_init.clone(),
+                    deposit: near_token::NearToken::from_near(0),
+                },
+            ))],
+        })
+        .unwrap();
+
+        assert_eq!(
+            &args[..8],
+            [
+                "transaction",
+                "construct-transaction",
+                "sender.near",
+                "state-init",
+                "from-json",
+                &serde_json::to_string(&state_init).unwrap(),
+                "deposit",
+                "0 NEAR",
+            ]
+        );
+
+        let parsed =
+            TestCli::try_parse_from(std::iter::once("near".to_owned()).chain(args.iter().cloned()));
+        assert!(
+            parsed.is_ok(),
+            "failed to parse reconstructed args: {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_misplaced_state_init_reconstruction() {
+        use near_primitives::action::{
+            DeterministicStateInitAction, GlobalContractIdentifier, UniversalStateInitAction,
+        };
+        use near_primitives::deterministic_account_id::{
+            DeterministicAccountStateInit, DeterministicAccountStateInitV1,
+        };
+        use near_primitives::hash::CryptoHash;
+        use near_primitives::universal_state_init::{
+            RawStateInit, UniversalStateInit, UniversalStateInitV1,
+        };
+
+        let universal = UniversalStateInit::V1(UniversalStateInitV1 {
+            code: None,
+            data: std::collections::BTreeMap::new(),
+            access_keys: std::collections::BTreeSet::from([near_crypto::PublicKeyHandle::MlDsa65(
+                near_crypto::MlDsa65PublicKeyHandle([0x11; 32]),
+            )]),
+        });
+        let raw = universal.to_raw();
+        let universal_id = near_primitives::utils::derive_universal_account_id(&raw);
+
+        // Receiver mismatch
+        let err = reconstruct_tx(crate::commands::PrepopulatedTransaction {
+            signer_id: "sender.near".parse().unwrap(),
+            receiver_id: "wrong.near".parse().unwrap(),
+            actions: vec![Action::UniversalStateInit(Box::new(
+                UniversalStateInitAction {
+                    state_init: raw.clone(),
+                    deposit: near_token::NearToken::from_near(0),
+                },
+            ))],
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("does not match"), "{err}");
+
+        // Non-canonical raw bytes
+        let non_canonical = RawStateInit(
+            hex::decode("0000020000000100000062000000000200000061610000000000000000").unwrap(),
+        );
+        let non_canonical_id = near_primitives::utils::derive_universal_account_id(&non_canonical);
+        let err = reconstruct_tx(crate::commands::PrepopulatedTransaction {
+            signer_id: "sender.near".parse().unwrap(),
+            receiver_id: non_canonical_id,
+            actions: vec![Action::UniversalStateInit(Box::new(
+                UniversalStateInitAction {
+                    state_init: non_canonical,
+                    deposit: near_token::NearToken::from_near(0),
+                },
+            ))],
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("canonical"), "{err}");
+
+        // Not the first action
+        let err = reconstruct_tx(crate::commands::PrepopulatedTransaction {
+            signer_id: "sender.near".parse().unwrap(),
+            receiver_id: universal_id,
+            actions: vec![
+                Action::Transfer(near_primitives::transaction::TransferAction {
+                    deposit: near_token::NearToken::from_near(1),
+                }),
+                Action::UniversalStateInit(Box::new(UniversalStateInitAction {
+                    state_init: raw,
+                    deposit: near_token::NearToken::from_near(0),
+                })),
+            ],
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("first action"), "{err}");
+
+        // Deterministic not the first action
+        let deterministic = DeterministicAccountStateInit::V1(DeterministicAccountStateInitV1 {
+            code: GlobalContractIdentifier::CodeHash(CryptoHash([0x22; 32])),
+            data: std::collections::BTreeMap::new(),
+        });
+        let err = reconstruct_action(Action::DeterministicStateInit(Box::new(
+            DeterministicStateInitAction {
+                state_init: deterministic,
+                deposit: near_token::NearToken::from_near(0),
+            },
+        )))
+        .unwrap_err();
+        assert!(err.to_string().contains("first action"), "{err}");
     }
 }
 
