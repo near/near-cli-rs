@@ -1,6 +1,4 @@
-use color_eyre::eyre::ContextCompat;
 use inquire::CustomType;
-use near_primitives::transaction::TransactionV0;
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
 #[interactive_clap(input_context = crate::commands::TransactionContext)]
@@ -28,18 +26,7 @@ pub struct SignPrivateKey {
 }
 
 #[derive(Clone)]
-pub struct SignPrivateKeyContext {
-    network_config: crate::config::NetworkConfig,
-    global_context: crate::GlobalContext,
-    signed_transaction_or_signed_delegate_action: super::SignedTransactionOrSignedDelegateAction,
-    on_before_sending_transaction_callback:
-        crate::transaction_signature_options::OnBeforeSendingTransactionCallback,
-    on_after_sending_transaction_callback:
-        crate::transaction_signature_options::OnAfterSendingTransactionCallback,
-    on_sending_delegate_action_callback:
-        Option<crate::transaction_signature_options::OnSendingDelegateActionCallback>,
-    suppress_function_return_value: bool,
-}
+pub struct SignPrivateKeyContext(pub(crate) super::SubmitContext);
 
 impl SignPrivateKeyContext {
     #[tracing::instrument(
@@ -52,130 +39,29 @@ impl SignPrivateKeyContext {
     ) -> color_eyre::eyre::Result<Self> {
         tracing::info!(target: "near_teach_me", "Signing the transaction with a plaintext private key ...");
 
-        let network_config = previous_context.network_config.clone();
         let signer_secret_key: near_crypto::SecretKey = scope.signer_private_key.clone().into();
         let public_key = signer_secret_key.public_key();
 
-        let nonce_index = scope
-            .nonce_index
-            .map(super::nonce_index_from_cli)
-            .transpose()?;
-
-        let (nonce_resolution, block_hash, block_height) =
-            if previous_context.global_context.offline {
-                (
-                    super::resolve_offline_nonce(
-                        scope
-                            .nonce
-                            .wrap_err("Nonce is required to sign a transaction in offline mode")?,
-                        nonce_index,
-                    ),
-                    scope
-                        .block_hash
-                        .wrap_err("Block Hash is required to sign a transaction in offline mode")?
-                        .0,
-                    scope.block_height.wrap_err(
-                        "Block Height is required to sign a transaction in offline mode",
-                    )?,
-                )
-            } else {
-                super::resolve_online_nonce(
-                    &network_config.json_rpc_client(),
-                    &previous_context.prepopulated_transaction.signer_id,
-                    &public_key,
-                    nonce_index,
-                    &network_config.network_name,
-                )?
-            };
-
-        let mut unsigned_transaction = TransactionV0 {
-            public_key: public_key.clone(),
-            block_hash,
-            nonce: nonce_resolution.nonce(),
-            signer_id: previous_context.prepopulated_transaction.signer_id,
-            receiver_id: previous_context.prepopulated_transaction.receiver_id,
-            actions: previous_context.prepopulated_transaction.actions,
-        };
-
-        (previous_context.on_before_signing_callback)(&mut unsigned_transaction, &network_config)?;
-
-        let unsigned_transaction =
-            super::build_unsigned_transaction(unsigned_transaction, nonce_resolution);
-
-        let signature = signer_secret_key.sign(unsigned_transaction.get_hash_and_size().0.as_ref());
-
-        if previous_context.sign_as_delegate_action {
-            let max_block_height = block_height
-                + scope
-                    .meta_transaction_valid_for
-                    .unwrap_or(super::META_TRANSACTION_VALID_FOR_DEFAULT);
-
-            let signed_delegate_action = super::get_signed_delegate_action(
-                unsigned_transaction,
-                &public_key,
+        Ok(Self(
+            super::universal_bootstrap::sign_transaction_with_software_key(
+                previous_context,
+                public_key,
                 signer_secret_key,
-                max_block_height,
-            )?;
-
-            return Ok(Self {
-                network_config: previous_context.network_config,
-                global_context: previous_context.global_context,
-                signed_transaction_or_signed_delegate_action: signed_delegate_action.into(),
-                on_before_sending_transaction_callback: previous_context
-                    .on_before_sending_transaction_callback,
-                on_after_sending_transaction_callback: previous_context
-                    .on_after_sending_transaction_callback,
-                on_sending_delegate_action_callback: previous_context
-                    .on_sending_delegate_action_callback,
-                suppress_function_return_value: previous_context.suppress_function_return_value,
-            });
-        }
-
-        let mut signed_transaction = near_primitives::transaction::SignedTransaction::new(
-            signature.clone(),
-            unsigned_transaction,
-        );
-
-        tracing::info!(
-            parent: &tracing::Span::none(),
-            "Your transaction was signed successfully.{}",
-            crate::common::indent_payload(&format!(
-                "\nPublic key: {public_key}\nSignature:  {signature}\n "
-            ))
-        );
-
-        (previous_context.on_after_signing_callback)(
-            &mut signed_transaction,
-            &previous_context.network_config,
-        )?;
-
-        Ok(Self {
-            network_config: previous_context.network_config,
-            global_context: previous_context.global_context,
-            signed_transaction_or_signed_delegate_action: signed_transaction.into(),
-            on_before_sending_transaction_callback: previous_context
-                .on_before_sending_transaction_callback,
-            on_after_sending_transaction_callback: previous_context
-                .on_after_sending_transaction_callback,
-            on_sending_delegate_action_callback: previous_context
-                .on_sending_delegate_action_callback,
-            suppress_function_return_value: previous_context.suppress_function_return_value,
-        })
+                super::universal_bootstrap::OfflineSignParams {
+                    nonce: scope.nonce,
+                    block_hash: scope.block_hash,
+                    block_height: scope.block_height,
+                    nonce_index: scope.nonce_index,
+                    meta_transaction_valid_for: scope.meta_transaction_valid_for,
+                },
+            )?,
+        ))
     }
 }
 
 impl From<SignPrivateKeyContext> for super::SubmitContext {
     fn from(item: SignPrivateKeyContext) -> Self {
-        Self {
-            network_config: item.network_config,
-            global_context: item.global_context,
-            signed_transaction_or_signed_delegate_action: item
-                .signed_transaction_or_signed_delegate_action,
-            on_before_sending_transaction_callback: item.on_before_sending_transaction_callback,
-            on_after_sending_transaction_callback: item.on_after_sending_transaction_callback,
-            on_sending_delegate_action_callback: item.on_sending_delegate_action_callback,
-            suppress_function_return_value: item.suppress_function_return_value,
-        }
+        item.0
     }
 }
 

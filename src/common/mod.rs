@@ -1008,10 +1008,124 @@ pub fn generate_keypair() -> color_eyre::eyre::Result<KeyPairProperties> {
     Ok(key_pair_properties)
 }
 
+pub const ML_DSA_65_MNEMONIC_WORDS_COUNT: usize = 24;
+
+pub fn key_only_universal_state_init(
+    public_key: &near_crypto::PublicKey,
+) -> near_primitives::universal_state_init::RawStateInit {
+    near_primitives::universal_state_init::UniversalStateInit::V1(
+        near_primitives::universal_state_init::UniversalStateInitV1 {
+            code: None,
+            data: std::collections::BTreeMap::new(),
+            access_keys: std::collections::BTreeSet::from([near_crypto::PublicKeyHandle::from(
+                public_key,
+            )]),
+        },
+    )
+    .to_raw()
+}
+
+pub fn derive_key_only_universal_account_id(
+    public_key: &near_crypto::PublicKey,
+) -> near_primitives::types::AccountId {
+    let state_init = key_only_universal_state_init(public_key);
+    near_primitives::utils::derive_universal_account_id(&state_init)
+}
+
+pub fn is_universal_account(account_id: &near_primitives::types::AccountId) -> bool {
+    account_id.get_account_type() == near_primitives::account::id::AccountType::UniversalAccount
+}
+
+fn hmac_sha512(key: &[u8], data: &[u8]) -> color_eyre::eyre::Result<[u8; 64]> {
+    let pkey = openssl::pkey::PKey::hmac(key)?;
+    let mut signer = openssl::sign::Signer::new(openssl::hash::MessageDigest::sha512(), &pkey)?;
+    signer.update(data)?;
+    let digest = signer.sign_to_vec()?;
+    digest
+        .try_into()
+        .map_err(|_| color_eyre::Report::msg("HMAC-SHA512 produced unexpected digest length"))
+}
+
+pub fn derive_ml_dsa_65_seed_from_bip39_seed(
+    master_seed: &[u8],
+    seed_phrase_hd_path: &near_slip10::BIP32Path,
+) -> color_eyre::eyre::Result<[u8; 32]> {
+    const ML_DSA_65_SEED_KEY: &[u8] = b"ML-DSA-65 seed";
+    const HARDENED: u32 = 1 << 31;
+
+    let mut node = hmac_sha512(ML_DSA_65_SEED_KEY, master_seed)?;
+    for depth in 0..seed_phrase_hd_path.depth() {
+        let index = *seed_phrase_hd_path
+            .index(depth)
+            .expect("depth within BIP32Path bounds");
+        if index < HARDENED {
+            color_eyre::eyre::bail!(
+                "Non-hardened derivation index {index} in path `{seed_phrase_hd_path}` is not supported for ML-DSA-65 (NEP-649 requires every path level to be hardened, e.g. m/44'/397'/0')."
+            );
+        }
+        let mut data = [0u8; 37];
+        data[0] = 0;
+        data[1..33].copy_from_slice(&node[..32]);
+        data[33..37].copy_from_slice(&index.to_be_bytes());
+        node = hmac_sha512(&node[32..], &data)?;
+    }
+
+    let mut seed = [0u8; 32];
+    seed.copy_from_slice(&node[..32]);
+    Ok(seed)
+}
+
+pub fn get_key_pair_properties_from_seed_phrase_for_scheme(
+    seed_phrase_hd_path: crate::types::slip10::BIP32Path,
+    master_seed_phrase: String,
+    signature_scheme: &SignatureScheme,
+) -> color_eyre::eyre::Result<KeyPairProperties> {
+    match signature_scheme {
+        SignatureScheme::Ed25519 => {
+            get_key_pair_properties_from_seed_phrase(seed_phrase_hd_path, master_seed_phrase)
+        }
+        SignatureScheme::MlDsa65 => {
+            let master_seed = bip39::Mnemonic::parse(&master_seed_phrase)?.to_seed("");
+            let hd_path_raw: near_slip10::BIP32Path = seed_phrase_hd_path.clone().into();
+            let seed = derive_ml_dsa_65_seed_from_bip39_seed(&master_seed, &hd_path_raw)?;
+            let secret_key = near_crypto::ml_dsa_65_from_seed(&seed)?;
+            let public_key = secret_key.public_key();
+            let implicit_account_id = derive_key_only_universal_account_id(&public_key);
+            Ok(KeyPairProperties {
+                seed_phrase_hd_path,
+                master_seed_phrase,
+                implicit_account_id,
+                public_key_str: public_key.to_string(),
+                secret_keypair_str: secret_key.to_string(),
+            })
+        }
+    }
+}
+
+pub fn generate_keypair_for_scheme(
+    signature_scheme: &SignatureScheme,
+) -> color_eyre::eyre::Result<KeyPairProperties> {
+    match signature_scheme {
+        SignatureScheme::Ed25519 => generate_keypair(),
+        SignatureScheme::MlDsa65 => {
+            // NEP-649 requires at least 18 words (24 gives full 256-bit entropy) for generated ML-DSA-65 mnemonics.
+            let mnemonic = bip39::Mnemonic::generate(ML_DSA_65_MNEMONIC_WORDS_COUNT)?;
+            let master_seed_phrase = mnemonic.words().collect::<Vec<&str>>().join(" ");
+            let seed_phrase_hd_path = crate::types::slip10::BIP32Path::from_str("m/44'/397'/0'")
+                .expect("default HD path is valid");
+            get_key_pair_properties_from_seed_phrase_for_scheme(
+                seed_phrase_hd_path,
+                master_seed_phrase,
+                signature_scheme,
+            )
+        }
+    }
+}
+
 /// Signature scheme to use when autogenerating a new key pair: the classic
 /// Ed25519, or the post-quantum ML-DSA-65 (FIPS 204) scheme that protocol 2.13
 /// adds as a third access-key type.
-#[derive(Debug, Clone, strum::EnumDiscriminants, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumDiscriminants, clap::ValueEnum)]
 #[strum_discriminants(derive(strum::EnumMessage, strum::EnumIter))]
 pub enum SignatureScheme {
     /// Ed25519 (classic, default NEAR key type)

@@ -37,13 +37,63 @@ impl SendContext {
             .map(|s| s.into())
             .unwrap_or(near_primitives::views::TxExecutionStatus::Final);
 
+        let signed_transaction_or_signed_delegate_action = if let Some(pending) =
+            previous_context.pending_universal_bootstrap
+        {
+            tracing::info!(
+                parent: &tracing::Span::none(),
+                "Account <{}> is not initialized yet. Broadcasting self-signed UniversalStateInit bootstrap transaction first...",
+                pending.account_id
+            );
+            let Some(bootstrap_outcome) = sending_signed_transaction(
+                &previous_context.network_config,
+                &pending.bootstrap_transaction,
+                near_primitives::views::TxExecutionStatus::Final,
+            )?
+            else {
+                color_eyre::eyre::bail!(
+                    "UniversalStateInit bootstrap transaction for <{}> has not finalized yet; the follow-up transaction was not sent.",
+                    pending.account_id
+                );
+            };
+            if let near_primitives::views::FinalExecutionStatus::Failure(tx_err) =
+                &bootstrap_outcome.status
+            {
+                match tx_err {
+                    near_primitives::errors::TxExecutionError::ActionError(action_error) => {
+                        crate::common::convert_action_error_to_cli_result(action_error)?;
+                    }
+                    near_primitives::errors::TxExecutionError::InvalidTxError(invalid_tx_error) => {
+                        crate::common::convert_invalid_tx_error_to_cli_result(invalid_tx_error)?;
+                    }
+                }
+                color_eyre::eyre::bail!(
+                    "UniversalStateInit bootstrap transaction for <{}> failed.",
+                    pending.account_id
+                );
+            }
+            if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe =
+                previous_context.global_context.verbosity
+            {
+                tracing_indicatif::suspend_tracing_indicatif(|| {
+                    eprintln!(
+                        "\nUniversal account <{}> initialized (Transaction ID: {}).",
+                        pending.account_id, bootstrap_outcome.transaction_outcome.id
+                    );
+                });
+            }
+            (pending.sign_after_bootstrap_callback)(&previous_context.network_config)?
+        } else {
+            previous_context.signed_transaction_or_signed_delegate_action
+        };
+
         let storage_message = (previous_context.on_before_sending_transaction_callback)(
-            &previous_context.signed_transaction_or_signed_delegate_action,
+            &signed_transaction_or_signed_delegate_action,
             &previous_context.network_config,
         )
         .map_err(color_eyre::Report::msg)?;
 
-        match previous_context.signed_transaction_or_signed_delegate_action {
+        match signed_transaction_or_signed_delegate_action {
             super::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction,
             ) => {
@@ -106,8 +156,21 @@ impl SendContext {
             }
             super::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(..) => {
                 // Fallback to `display` command when `meta_transaction_relayer_url` is not configured.
+                let display_context = super::SubmitContext {
+                    network_config: previous_context.network_config,
+                    global_context: previous_context.global_context.clone(),
+                    signed_transaction_or_signed_delegate_action,
+                    pending_universal_bootstrap: None,
+                    on_before_sending_transaction_callback: previous_context
+                        .on_before_sending_transaction_callback,
+                    on_after_sending_transaction_callback: previous_context
+                        .on_after_sending_transaction_callback,
+                    on_sending_delegate_action_callback: previous_context
+                        .on_sending_delegate_action_callback,
+                    suppress_function_return_value: previous_context.suppress_function_return_value,
+                };
                 super::display::DisplayContext::from_previous_context(
-                    previous_context.clone(),
+                    display_context,
                     &super::display::InteractiveClapContextScopeForDisplay {},
                 )?;
             }
