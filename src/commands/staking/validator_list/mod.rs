@@ -6,7 +6,10 @@ use prettytable::Table;
 
 fn format_validator_fee(validator: &StakingPoolInfo) -> String {
     if let Some(fee) = validator.fee {
-        format!("{:>6.2} %", fee.numerator * 100 / fee.denominator)
+        format!(
+            "{:>6.2} %",
+            f64::from(fee.numerator) * 100.0 / f64::from(fee.denominator)
+        )
     } else {
         format!("{:>6}", "N/A")
     }
@@ -94,4 +97,46 @@ pub struct ValidatorList {
     #[interactive_clap(named_arg)]
     /// Select network
     network_config: crate::network::Network,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_validator_fee;
+    use crate::common::{RewardFeeFraction, StakingPoolInfo, ValidatorStatus};
+
+    fn validator(fee: Option<RewardFeeFraction>) -> StakingPoolInfo {
+        StakingPoolInfo {
+            validator_id: "validator.near".parse().unwrap(),
+            status: ValidatorStatus::Active,
+            fee,
+            delegators: None,
+            stake: near_token::NearToken::from_yoctonear(0),
+        }
+    }
+
+    #[test]
+    fn format_validator_fee_keeps_fractional_percent() {
+        assert_eq!(
+            format_validator_fee(&validator(Some(RewardFeeFraction {
+                numerator: 3,
+                denominator: 1000,
+            }))),
+            "  0.30 %"
+        );
+        assert_eq!(
+            format_validator_fee(&validator(Some(RewardFeeFraction {
+                numerator: 25,
+                denominator: 1000,
+            }))),
+            "  2.50 %"
+        );
+        assert_eq!(
+            format_validator_fee(&validator(Some(RewardFeeFraction {
+                numerator: 10,
+                denominator: 100,
+            }))),
+            " 10.00 %"
+        );
+        assert_eq!(format_validator_fee(&validator(None)), "   N/A");
+    }
 }
