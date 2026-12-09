@@ -144,15 +144,21 @@ impl std::str::FromStr for FungibleToken {
                 let num_int_part = res_split[0]
                     .parse::<u128>()
                     .map_err(|err| format!("FungibleToken: {err}"))?;
-                let len_fract: u8 = res_split[1]
-                    .trim_end_matches('0')
+                if res_split[1].is_empty() {
+                    return Err("FungibleToken: incorrect number entered".to_string());
+                }
+                let fract = res_split[1].trim_end_matches('0');
+                let len_fract: u8 = fract
                     .len()
                     .try_into()
                     .map_err(|_| "Error converting len_fract to u8")?;
-                let num_fract_part = res_split[1]
-                    .trim_end_matches('0')
-                    .parse::<u128>()
-                    .map_err(|err| format!("FungibleToken: {err}"))?;
+                let num_fract_part = if fract.is_empty() {
+                    0
+                } else {
+                    fract
+                        .parse::<u128>()
+                        .map_err(|err| format!("FungibleToken: {err}"))?
+                };
                 let amount = num_int_part
                     .checked_mul(
                         10u128
@@ -298,6 +304,47 @@ mod tests {
         let ft_token = FungibleToken::from_str("0.123456 USDC").unwrap();
         assert_eq!(ft_token.to_string(), "0.123456 USDC".to_string());
         assert_eq!(ft_token.symbol, "USDC".to_string());
+    }
+    #[test]
+    fn ft_token_from_str_1dot0_usdc() {
+        let ft_token = FungibleToken::from_str("1.0 USDC").unwrap();
+        assert_eq!(ft_token.to_string(), "1 USDC".to_string());
+        assert_eq!(ft_token.symbol, "USDC".to_string());
+        assert_eq!(ft_token.decimals, 0);
+        assert_eq!(ft_token.amount, 1);
+    }
+    #[test]
+    fn ft_token_from_str_10dot00_wnear() {
+        let ft_token = FungibleToken::from_str("10.00 wNEAR").unwrap();
+        assert_eq!(ft_token.to_string(), "10 wNEAR".to_string());
+        assert_eq!(ft_token.symbol, "wNEAR".to_string());
+        assert_eq!(ft_token.decimals, 0);
+        assert_eq!(ft_token.amount, 10);
+    }
+    #[test]
+    fn ft_token_from_str_0dot0_usdc() {
+        let ft_token = FungibleToken::from_str("0.0 USDC").unwrap();
+        assert_eq!(ft_token.to_string(), "0 USDC".to_string());
+        assert_eq!(ft_token.amount, 0);
+    }
+    #[test]
+    fn ft_token_from_str_1dot_usdc_is_error() {
+        assert_eq!(
+            FungibleToken::from_str("1. USDC"),
+            Err("FungibleToken: incorrect number entered".to_string())
+        );
+    }
+    #[test]
+    fn ft_token_1dot0_usdc_normalize() {
+        let ft_token = FungibleToken::from_str("1.0 USDC").unwrap();
+        let normalized = ft_token
+            .normalize(&FtMetadata {
+                symbol: "USDC".into(),
+                decimals: 6,
+            })
+            .unwrap();
+        assert_eq!(normalized.amount, 1_000_000);
+        assert_eq!(normalized.decimals, 6);
     }
     #[test]
     fn ft_transfer_amount_to_string_0dot123456_usdc() {
