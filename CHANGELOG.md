@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0](https://github.com/near/near-cli-rs/compare/v0.32.0...v0.33.0) - 2026-12-11
+
+### Added
+
+- [**breaking**] support UniversalStateInit as state-init and deprecate deterministic-state-init ([#751](https://github.com/near/near-cli-rs/pull/751))
+
+### Fixed
+
+- parse FT amounts whose symbol contains a digit or dot ([#741](https://github.com/near/near-cli-rs/pull/741))
+- accept FT amounts with an all-zero fraction ([#748](https://github.com/near/near-cli-rs/pull/748))
+- show fractional validator fees in staking validator-list ([#744](https://github.com/near/near-cli-rs/pull/744))
+
 ## [0.32.0](https://github.com/near/near-cli-rs/compare/v0.31.1...v0.32.0) - 2026-12-07
 
 ### Fixed
