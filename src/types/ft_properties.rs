@@ -136,18 +136,13 @@ impl std::str::FromStr for FungibleToken {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Split the leading numeric part from the symbol. Stripping trailing
-        // alphabetic characters mis-parses a symbol that contains a digit or a
-        // dot (USDC.e, USDT.e, NEAR20, $META): it leaves the digit/dot in the
-        // number and fails the integer parse. Split at the first character that
-        // is neither a digit nor a dot instead. A leading `+` is part of the
-        // number: `u128::from_str` accepts it, and the old split did too.
+        // Split at the first character that is neither a digit nor a dot, so a
+        // symbol such as USDC.e or NEAR20 keeps its digits and dots. A sign is
+        // not part of the number, which rejects `+1` and `1.+5`.
         let trimmed = s.trim();
-        let digits_from = usize::from(trimmed.starts_with('+'));
-        let split_at = digits_from
-            + trimmed[digits_from..]
-                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-                .unwrap_or(trimmed.len() - digits_from);
+        let split_at = trimmed
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(trimmed.len());
         let num = &trimmed[..split_at];
         let currency = trimmed[split_at..].trim().to_string();
         let res_split: Vec<&str> = num.split('.').collect();
@@ -351,15 +346,10 @@ mod tests {
         assert_eq!(ft_token.symbol, "usn".to_string());
     }
     #[test]
-    fn ft_token_amount_with_leading_plus_parses() {
-        let ft_token = FungibleToken::from_str("+1 USDC").unwrap();
-        assert_eq!(ft_token.amount, 1);
-        assert_eq!(ft_token.decimals, 0);
-        assert_eq!(ft_token.symbol, "USDC".to_string());
-        let ft_token = FungibleToken::from_str("+0.5 wNEAR").unwrap();
-        assert_eq!(ft_token.amount, 5);
-        assert_eq!(ft_token.decimals, 1);
-        assert_eq!(ft_token.symbol, "wNEAR".to_string());
+    fn ft_token_amount_with_plus_sign_is_rejected() {
+        assert!(FungibleToken::from_str("+1 USDC").is_err());
+        assert!(FungibleToken::from_str("+0.5 wNEAR").is_err());
+        assert!(FungibleToken::from_str("1.+5 USDC").is_err());
     }
     #[test]
     fn ft_transfer_amount_symbol_with_dot_parses() {

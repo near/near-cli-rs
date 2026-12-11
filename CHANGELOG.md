@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `tokens send-ft` and `send-ft-call` accept an amount for a token whose symbol contains a digit or a dot (for example `1 USDC.e`, `1 NEAR20`, `1 $META`) ([#727](https://github.com/near/near-cli-rs/issues/727))
-
 ## [0.32.0](https://github.com/near/near-cli-rs/compare/v0.31.1...v0.32.0) - 2026-12-07
 
 ### Fixed
