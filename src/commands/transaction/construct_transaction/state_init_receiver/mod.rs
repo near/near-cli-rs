@@ -2,17 +2,41 @@ use color_eyre::eyre::Context;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
-#[interactive_clap(context = super::ConstructTransactionSenderContext)]
+#[interactive_clap(input_context = super::ConstructTransactionSenderContext)]
+#[interactive_clap(output_context = DeterministicStateInitReceiverContext)]
 pub struct StateInitReceiver {
     #[interactive_clap(subcommand)]
     pub state_init: StateInitModeCommand,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeterministicStateInitReceiverContext(super::ConstructTransactionSenderContext);
+
+impl DeterministicStateInitReceiverContext {
+    pub fn from_previous_context(
+        previous_context: super::ConstructTransactionSenderContext,
+        _scope: &<StateInitReceiver as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
+    ) -> color_eyre::eyre::Result<Self> {
+        crate::common::warn_deprecated_deterministic_state_init(
+            previous_context.global_context.verbosity,
+            "near transaction construct-transaction <sender> deterministic-state-init",
+            "near transaction construct-transaction <sender> state-init",
+        );
+        Ok(Self(previous_context))
+    }
+}
+
+impl From<DeterministicStateInitReceiverContext> for super::ConstructTransactionSenderContext {
+    fn from(item: DeterministicStateInitReceiverContext) -> Self {
+        item.0
+    }
 }
 
 #[derive(Debug, EnumDiscriminants, Clone, interactive_clap::InteractiveClap)]
 #[interactive_clap(context = super::ConstructTransactionSenderContext)]
 #[strum_discriminants(derive(EnumMessage, EnumIter))]
 #[non_exhaustive]
-/// Provide state-init details:
+/// Provide legacy deterministic state-init (NEP-616) details:
 pub enum StateInitModeCommand {
     #[strum_discriminants(strum(
         message = "use-global-hash       - Use a global contract code hash"

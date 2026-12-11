@@ -145,7 +145,7 @@ fn build_reconstructed_cli_args(
                 })?;
             let state_init_json = serde_json::to_string(&state_init)
                 .wrap_err("Failed to serialize UniversalStateInit to JSON")?;
-            let mode = CliReceiverMode::UniversalStateInit(
+            let mode = CliReceiverMode::StateInit(
                 universal_state_init_receiver::CliUniversalStateInitReceiver {
                     state_init: Some(
                         universal_state_init_receiver::CliUniversalStateInitModeCommand::FromJson(
@@ -176,7 +176,8 @@ fn build_reconstructed_cli_args(
             }
             let state_init_json = serde_json::to_string(&action.state_init)
                 .wrap_err("Failed to serialize DeterministicAccountStateInit to JSON")?;
-            let mode = CliReceiverMode::StateInit(state_init_receiver::CliStateInitReceiver {
+            let mode = CliReceiverMode::DeterministicStateInit(
+                state_init_receiver::CliStateInitReceiver {
                 state_init: Some(state_init_receiver::CliStateInitModeCommand::FromJson(
                     state_init_receiver::CliStateInitFromJson {
                         state_init_json: Some(state_init_json),
@@ -881,7 +882,7 @@ mod tests {
                 "transaction",
                 "construct-transaction",
                 "sender.near",
-                "universal-state-init",
+                "state-init",
                 "from-json",
                 &serde_json::to_string(&state_init).unwrap(),
             ]
@@ -931,7 +932,7 @@ mod tests {
                 "transaction",
                 "construct-transaction",
                 "sender.near",
-                "state-init",
+                "deterministic-state-init",
                 "from-json",
                 &serde_json::to_string(&state_init).unwrap(),
                 "deposit",

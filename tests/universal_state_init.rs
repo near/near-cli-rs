@@ -86,7 +86,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -110,7 +110,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -137,7 +137,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_full = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -150,7 +150,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_handle = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -167,7 +167,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_kat_mldsa = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -189,7 +189,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_id = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "use-global-hash",
             CODE_HASH_0X22,
             "data-from-json",
@@ -214,7 +214,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_borsh = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "use-global-hash",
             CODE_HASH_0X22,
             "data-from-json",
@@ -237,7 +237,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_acct = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "use-global-account-id",
             "contract.near",
             "data-from-json",
@@ -259,7 +259,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_empty = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "no-access-keys",
@@ -277,7 +277,7 @@ fn test_inspect_universal_state_init_known_answer_vectors() {
     let out_empty_keys = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "no-access-keys",
@@ -302,7 +302,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
     let json_direct = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "use-global-hash",
             CODE_HASH_0X22,
             "data-from-file",
@@ -327,7 +327,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
     let borsh_direct = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "from-json",
             &json_str,
             "inspect",
@@ -356,7 +356,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
         vec!["from-borsh-file", borsh_file.to_str().unwrap()],
     ] {
         let out = near_cmd(&config_home)
-            .args(["contract", "universal-state-init"])
+            .args(["contract", "state-init"])
             .args(&args)
             .args(["inspect", "state-init", "json"])
             .output()
@@ -372,7 +372,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
     let kv_out = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "from-borsh-base64",
             &borsh_b64,
             "inspect",
@@ -389,7 +389,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
     let keys_out = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "from-borsh-base64",
             &borsh_b64,
             "inspect",
@@ -433,7 +433,7 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
     let err_out = near_cmd(&config_home)
         .args([
             "contract",
-            "universal-state-init",
+            "state-init",
             "from-borsh-base64",
             &non_canonical_b64,
             "inspect",
@@ -442,11 +442,95 @@ fn test_inspect_universal_state_init_roundtrips_and_canonical_vectors() {
         .output()
         .unwrap();
     assert!(!err_out.status.success());
+    let err_stderr = String::from_utf8_lossy(&err_out.stderr);
+    assert!(err_stderr.contains("canonical"), "stderr: {err_stderr}");
     assert!(
-        String::from_utf8_lossy(&err_out.stderr).contains("canonical"),
-        "stderr: {}",
-        String::from_utf8_lossy(&err_out.stderr)
+        !err_stderr.contains("deterministic-state-init"),
+        "unexpected migration hint on non-canonical 0u bytes: {err_stderr}"
     );
+}
+
+#[test]
+fn test_legacy_deterministic_payloads_rejected_with_migration_hint() {
+    use near_primitives::action::GlobalContractIdentifier;
+    use near_primitives::deterministic_account_id::{
+        DeterministicAccountStateInit, DeterministicAccountStateInitV1,
+    };
+
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_home = setup_offline_config(temp_dir.path());
+
+    let legacy = DeterministicAccountStateInit::V1(DeterministicAccountStateInitV1 {
+        code: GlobalContractIdentifier::CodeHash(CryptoHash([0x22; 32])),
+        data: std::collections::BTreeMap::from([(vec![0, 1, 2], vec![3, 4, 5])]),
+    });
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    let legacy_b64 = near_primitives::serialize::to_base64(&borsh::to_vec(&legacy).unwrap());
+
+    for args in [
+        vec![
+            "contract",
+            "state-init",
+            "from-json",
+            &legacy_json,
+            "inspect",
+            "account-id",
+        ],
+        vec![
+            "contract",
+            "state-init",
+            "from-borsh-base64",
+            &legacy_b64,
+            "inspect",
+            "account-id",
+        ],
+        vec![
+            "transaction",
+            "construct-transaction",
+            "alice.near",
+            "state-init",
+            "from-json",
+            &legacy_json,
+            "deposit",
+            "0 NEAR",
+            "skip",
+            "network-config",
+            "sandbox",
+            "sign-later",
+            "--signer-public-key",
+            DUMMY_PUBLIC_KEY,
+            "--nonce",
+            "0",
+            "--block-hash",
+            DUMMY_BLOCK_HASH,
+            "display",
+        ],
+    ] {
+        let out = near_cmd(&config_home).args(&args).output().unwrap();
+        assert!(!out.status.success(), "{args:?} unexpectedly succeeded");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("deterministic-state-init"),
+            "{args:?} missing migration hint: {stderr}"
+        );
+    }
+
+    // Legacy scripted `state-init use-global-hash ... data-from-json ... inspect` must fail
+    // loudly with a clap error rather than silently producing a wrong address.
+    let legacy_script_out = near_cmd(&config_home)
+        .args([
+            "contract",
+            "state-init",
+            "use-global-hash",
+            CODE_HASH_0X22,
+            "data-from-json",
+            "{}",
+            "inspect",
+            "account-id",
+        ])
+        .output()
+        .unwrap();
+    assert!(!legacy_script_out.status.success());
 }
 
 #[test]
@@ -459,7 +543,7 @@ fn test_construct_transaction_universal_state_init_wire_bytes() {
             "transaction",
             "construct-transaction",
             "alice.near",
-            "universal-state-init",
+            "state-init",
             "use-global-hash",
             CODE_HASH_0X22,
             "data-from-json",
@@ -562,7 +646,7 @@ async fn test_universal_state_init_execute_initializes_uninitialized_and_skips_i
         near_cmd(&ctx.config_home)
             .args([
                 "contract",
-                "universal-state-init",
+                "state-init",
                 "no-code",
                 "no-data",
                 "with-access-keys",
@@ -585,7 +669,7 @@ async fn test_universal_state_init_execute_initializes_uninitialized_and_skips_i
     let first_stderr = String::from_utf8_lossy(&first.stderr);
     assert!(
         first.status.success(),
-        "first universal-state-init failed: {first_stderr}"
+        "first state-init failed: {first_stderr}"
     );
     assert!(
         first_stderr.contains(&format!(
@@ -643,7 +727,7 @@ async fn test_universal_state_init_execute_initializes_uninitialized_and_skips_i
         .args([
             "--offline",
             "contract",
-            "universal-state-init",
+            "state-init",
             "no-code",
             "no-data",
             "with-access-keys",
@@ -733,7 +817,7 @@ async fn test_construct_and_reconstruct_universal_state_init_on_sandbox()
             "transaction",
             "construct-transaction",
             funder.account_id.as_str(),
-            "universal-state-init",
+            "state-init",
             "use-global-hash",
             &code_hash.to_string(),
             "data-from-json",

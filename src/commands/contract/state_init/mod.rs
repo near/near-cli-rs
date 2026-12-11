@@ -3,17 +3,41 @@ use serde_with::{base64::Base64, serde_as};
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
-#[interactive_clap(context = crate::GlobalContext)]
+#[interactive_clap(input_context = crate::GlobalContext)]
+#[interactive_clap(output_context = DeterministicStateInitContext)]
 pub struct StateInit {
     #[interactive_clap(subcommand)]
     state_init: StateInitModeCommand,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeterministicStateInitContext(crate::GlobalContext);
+
+impl DeterministicStateInitContext {
+    pub fn from_previous_context(
+        previous_context: crate::GlobalContext,
+        _scope: &<StateInit as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
+    ) -> color_eyre::eyre::Result<Self> {
+        crate::common::warn_deprecated_deterministic_state_init(
+            previous_context.verbosity,
+            "near contract deterministic-state-init",
+            "near contract state-init",
+        );
+        Ok(Self(previous_context))
+    }
+}
+
+impl From<DeterministicStateInitContext> for crate::GlobalContext {
+    fn from(item: DeterministicStateInitContext) -> Self {
+        item.0
+    }
 }
 
 #[derive(Debug, EnumDiscriminants, Clone, interactive_clap::InteractiveClap)]
 #[interactive_clap(context = crate::GlobalContext)]
 #[strum_discriminants(derive(EnumMessage, EnumIter))]
 #[non_exhaustive]
-/// Provide state-init details:
+/// Provide legacy deterministic state-init (NEP-616) details:
 pub enum StateInitModeCommand {
     #[strum_discriminants(strum(
         message = "use-global-hash       - Use a global contract code hash"

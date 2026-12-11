@@ -70,18 +70,20 @@ impl ConstructTransaction {
 /// How would you like to specify the receiver?
 pub enum ReceiverMode {
     #[strum_discriminants(strum(
-        message = "receiver-id          - Specify receiver account ID directly"
+        message = "receiver-id              - Specify receiver account ID directly"
     ))]
+    /// Specify receiver account ID directly
     ReceiverId(DirectReceiver),
     #[strum_discriminants(strum(
-        message = "state-init           - Derive receiver ID from deterministic StateInit (NEP-616)"
+        message = "state-init               - Derive receiver ID from universal StateInit (0u, NEP-655)"
     ))]
-    StateInit(self::state_init_receiver::StateInitReceiver),
+    /// Derive receiver ID from universal StateInit (0u, NEP-655)
+    StateInit(self::universal_state_init_receiver::UniversalStateInitReceiver),
     #[strum_discriminants(strum(
-        message = "universal-state-init - Derive receiver ID from universal StateInit (NEP-655)"
+        message = "deterministic-state-init - [Deprecated] Derive receiver ID from legacy deterministic StateInit (0s, NEP-616)"
     ))]
-    /// Derive receiver ID from universal StateInit (NEP-655)
-    UniversalStateInit(self::universal_state_init_receiver::UniversalStateInitReceiver),
+    /// [Deprecated] Derive receiver ID from legacy deterministic StateInit (0s, NEP-616)
+    DeterministicStateInit(self::state_init_receiver::StateInitReceiver),
 }
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
