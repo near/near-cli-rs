@@ -12,6 +12,7 @@ pub mod download_wasm;
 #[cfg(feature = "inspect_contract")]
 mod inspect;
 pub mod state_init;
+pub mod universal_state_init;
 
 #[cfg(feature = "verify_contract")]
 mod verify;
@@ -31,46 +32,53 @@ pub struct ContractCommands {
 /// Choose a contract action:
 pub enum ContractActions {
     #[strum_discriminants(strum(
-        message = "call-function    - Execute function (contract method)"
+        message = "call-function            - Execute function (contract method)"
     ))]
     /// Execute function (contract method)
     CallFunction(self::call_function::CallFunctionCommands),
     #[strum_discriminants(strum(
-        message = "deploy           - Deploy own WASM code or re-use an existing global code from the chain"
+        message = "deploy                   - Deploy own WASM code or re-use an existing global code from the chain"
     ))]
     /// Add a contract code
     Deploy(self::deploy::Contract),
     #[strum_discriminants(strum(
-        message = "deploy-as-global - Deploy a WASM contract code to the global contract code on-chain registry"
+        message = "deploy-as-global         - Deploy a WASM contract code to the global contract code on-chain registry"
     ))]
     /// Add a global contract code
     DeployAsGlobal(self::deploy_global::Contract),
     #[strum_discriminants(strum(
-        message = "state-init       - Initialize a deterministic account with a global contract and state data"
+        message = "state-init               - Initialize a universal account (0u) with optional code, state data, and access keys"
     ))]
-    /// Initialize a deterministic account with a global contract and state data
-    StateInit(self::state_init::StateInit),
+    /// Initialize a universal account (0u) with optional code, state data, and access keys
+    StateInit(self::universal_state_init::UniversalStateInit),
     #[strum_discriminants(strum(
-        message = "inspect          - Get a list of available function names"
+        message = "inspect                  - Get a list of available function names"
     ))]
     /// Get a list of available function names
     #[cfg(feature = "inspect_contract")]
     Inspect(self::inspect::Contract),
     #[strum_discriminants(strum(
-        message = "verify           - Verify the contract for compliance with the program code"
+        message = "verify                   - Verify the contract for compliance with the program code"
     ))]
     /// Verify the contract for compliance with the program code
     #[cfg(feature = "verify_contract")]
     Verify(self::verify::Contract),
-    #[strum_discriminants(strum(message = "download-abi     - Download contract ABI"))]
+    #[strum_discriminants(strum(message = "download-abi             - Download contract ABI"))]
     /// Download contract ABI
     DownloadAbi(self::download_abi::Contract),
-    #[strum_discriminants(strum(message = "download-wasm    - Download wasm"))]
+    #[strum_discriminants(strum(message = "download-wasm            - Download wasm"))]
     /// Download wasm
     DownloadWasm(self::download_wasm::Contract),
-    #[strum_discriminants(strum(message = "view-storage     - View contract storage state"))]
+    #[strum_discriminants(strum(
+        message = "view-storage             - View contract storage state"
+    ))]
     /// View contract storage state
     ViewStorage(self::view_storage::ViewStorage),
+    #[strum_discriminants(strum(
+        message = "deterministic-state-init - [Deprecated] Initialize a legacy deterministic account (0s, NEP-616)"
+    ))]
+    /// [Deprecated] Initialize a legacy deterministic account (0s, NEP-616)
+    DeterministicStateInit(self::state_init::StateInit),
 }
 #[tracing::instrument(name = "Obtaining the ABI for the contract ...", skip_all)]
 pub async fn get_contract_abi(

@@ -110,6 +110,14 @@ fn main() -> crate::common::CliResult {
                         Ok(cli) => cli,
                         Err(_) => cmd_error.exit(),
                     }
+                } else if is_legacy_state_init_invocation() {
+                    let _ = cmd_error.print();
+                    eprintln!(
+                        "\n{}\n",
+                        "Hint: `state-init` now builds UniversalStateInit (`0u`, NEP-655), which requires `no-access-keys` or `with-access-keys`.\nIf you meant the legacy deterministic StateInit (`0s`, NEP-616), use the deprecated `deterministic-state-init` command instead."
+                            .yellow()
+                    );
+                    std::process::exit(cmd_error.exit_code());
                 } else {
                     match crate::js_command_match::JsCmd::try_parse() {
                         Ok(js_cmd) => {
@@ -259,6 +267,27 @@ fn main() -> crate::common::CliResult {
     };
 
     cli_cmd.map(|_| ())
+}
+
+fn is_legacy_state_init_invocation() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let mut idx = 1;
+    while idx < args.len() && crate::common::is_cli_mode_flag(&args[idx]) {
+        idx += 1;
+    }
+    let state_init_idx = match args.get(idx).map(String::as_str) {
+        Some("contract") if args.get(idx + 1).map(String::as_str) == Some("state-init") => idx + 1,
+        Some("transaction")
+            if args.get(idx + 1).map(String::as_str) == Some("construct-transaction")
+                && args.get(idx + 3).map(String::as_str) == Some("state-init") =>
+        {
+            idx + 3
+        }
+        _ => return false,
+    };
+    let mut rewritten = args;
+    rewritten[state_init_idx] = "deterministic-state-init".to_string();
+    Cmd::try_parse_from(rewritten).is_ok()
 }
 
 fn is_legacy_command() -> bool {
