@@ -136,8 +136,17 @@ impl std::str::FromStr for FungibleToken {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let num = s.trim().trim_end_matches(char::is_alphabetic).trim();
-        let currency = s.trim().trim_start_matches(num).trim().to_string();
+        // Split the leading numeric part from the symbol. Stripping trailing
+        // alphabetic characters mis-parses a symbol that contains a digit or a
+        // dot (USDC.e, USDT.e, NEAR20, $META): it leaves the digit/dot in the
+        // number and fails the integer parse. Split at the first character that
+        // is neither a digit nor a dot instead.
+        let trimmed = s.trim();
+        let split_at = trimmed
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(trimmed.len());
+        let num = &trimmed[..split_at];
+        let currency = trimmed[split_at..].trim().to_string();
         let res_split: Vec<&str> = num.split('.').collect();
         match res_split.len() {
             2 => {
@@ -309,6 +318,44 @@ mod tests {
                 123456,
                 6,
                 "USDC".to_string()
+            ))
+        );
+    }
+    #[test]
+    fn ft_token_symbol_with_dot_parses() {
+        let ft_token = FungibleToken::from_str("1 USDC.e").unwrap();
+        assert_eq!(ft_token.amount, 1);
+        assert_eq!(ft_token.decimals, 0);
+        assert_eq!(ft_token.symbol, "USDC.e".to_string());
+    }
+    #[test]
+    fn ft_token_symbol_with_digit_parses() {
+        let ft_token = FungibleToken::from_str("2.5 NEAR20").unwrap();
+        assert_eq!(ft_token.amount, 25);
+        assert_eq!(ft_token.decimals, 1);
+        assert_eq!(ft_token.symbol, "NEAR20".to_string());
+    }
+    #[test]
+    fn ft_token_symbol_with_leading_dollar_parses() {
+        let ft_token = FungibleToken::from_str("1 $META").unwrap();
+        assert_eq!(ft_token.amount, 1);
+        assert_eq!(ft_token.symbol, "$META".to_string());
+    }
+    #[test]
+    fn ft_token_symbol_without_space_parses() {
+        let ft_token = FungibleToken::from_str("10usn").unwrap();
+        assert_eq!(ft_token.amount, 10);
+        assert_eq!(ft_token.symbol, "usn".to_string());
+    }
+    #[test]
+    fn ft_transfer_amount_symbol_with_dot_parses() {
+        let ft_transfer_amount = FungibleTokenTransferAmount::from_str("1 USDC.e").unwrap();
+        assert_eq!(
+            ft_transfer_amount,
+            FungibleTokenTransferAmount::ExactAmount(FungibleToken::from_params_ft(
+                1,
+                0,
+                "USDC.e".to_string()
             ))
         );
     }
