@@ -710,6 +710,7 @@ pub fn dao_sign_with_mpc_after_send_flow(
             crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction
             ),
+        pending_universal_bootstrap: None,
         on_before_sending_transaction_callback:
             std::sync::Arc::new(
                 |_signed_transaction, _network_config| Ok(String::new()),

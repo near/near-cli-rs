@@ -10,6 +10,10 @@ pub struct LoginFromSeedPhrase {
     /// Enter BIP32 path for this account:
     seed_phrase_hd_path: crate::types::slip10::BIP32Path,
 
+    #[interactive_clap(long)]
+    #[interactive_clap(skip_interactive_input)]
+    signature_scheme: Option<crate::common::SignatureScheme>,
+
     #[interactive_clap(subargs)]
     details: super::ImportAccountDetails,
 }
@@ -26,9 +30,13 @@ impl LoginFromSeedPhraseContext {
         scope: &<LoginFromSeedPhrase as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
         let master_seed_phrase = bip39::Mnemonic::parse(scope.master_seed_phrase.clone())?;
-        let key_store_property = super::key_store_prop::RecoverableKey::derive(
+        let signature_scheme = scope
+            .signature_scheme
+            .unwrap_or(crate::common::SignatureScheme::Ed25519);
+        let key_store_property = super::key_store_prop::RecoverableKey::derive_for_scheme(
             master_seed_phrase,
             scope.seed_phrase_hd_path.clone().into(),
+            &signature_scheme,
         )?;
 
         Ok(Self {

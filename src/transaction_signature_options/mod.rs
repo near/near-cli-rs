@@ -14,6 +14,7 @@ pub mod sign_with_mpc;
 pub mod sign_with_private_key;
 pub mod sign_with_seed_phrase;
 pub mod submit_dao_proposal;
+pub mod universal_bootstrap;
 
 pub const META_TRANSACTION_VALID_FOR_DEFAULT: u64 = 1000;
 
@@ -119,11 +120,25 @@ pub type OnSendingDelegateActionCallback = std::sync::Arc<
     ) -> crate::CliResult,
 >;
 
+pub type SignAfterBootstrapCallback = std::sync::Arc<
+    dyn Fn(
+        &crate::config::NetworkConfig,
+    ) -> color_eyre::eyre::Result<SignedTransactionOrSignedDelegateAction>,
+>;
+
+#[derive(Clone)]
+pub struct PendingUniversalBootstrap {
+    pub account_id: near_primitives::types::AccountId,
+    pub bootstrap_transaction: near_primitives::transaction::SignedTransaction,
+    pub sign_after_bootstrap_callback: SignAfterBootstrapCallback,
+}
+
 #[derive(Clone)]
 pub struct SubmitContext {
     pub network_config: crate::config::NetworkConfig,
     pub global_context: crate::GlobalContext,
     pub signed_transaction_or_signed_delegate_action: SignedTransactionOrSignedDelegateAction,
+    pub pending_universal_bootstrap: Option<PendingUniversalBootstrap>,
     pub on_before_sending_transaction_callback: OnBeforeSendingTransactionCallback,
     pub on_after_sending_transaction_callback: OnAfterSendingTransactionCallback,
     pub on_sending_delegate_action_callback: Option<OnSendingDelegateActionCallback>,
@@ -290,7 +305,6 @@ pub fn resolve_online_nonce(
     near_primitives::types::BlockHeight,
 )> {
     use crate::common::JsonRpcClientExt;
-    use crate::common::RpcQueryResponseExt;
     use color_eyre::eyre::WrapErr;
 
     let rpc_query_response = json_rpc_client
@@ -302,6 +316,32 @@ pub fn resolve_online_nonce(
         .wrap_err_with(|| {
             format!("Cannot sign a transaction due to an error while fetching the most recent nonce value on network <{network_name}>")
         })?;
+    resolve_nonce_from_key_view(
+        json_rpc_client,
+        signer_id,
+        public_key,
+        nonce_index,
+        network_name,
+        rpc_query_response,
+    )
+}
+
+pub(crate) fn resolve_nonce_from_key_view(
+    json_rpc_client: &near_jsonrpc_client::JsonRpcClient,
+    signer_id: &near_primitives::types::AccountId,
+    public_key: &near_crypto::PublicKey,
+    nonce_index: Option<near_primitives::types::NonceIndex>,
+    network_name: &str,
+    rpc_query_response: near_jsonrpc_primitives::types::query::RpcQueryResponse,
+) -> color_eyre::eyre::Result<(
+    NonceResolution,
+    near_primitives::hash::CryptoHash,
+    near_primitives::types::BlockHeight,
+)> {
+    use crate::common::JsonRpcClientExt;
+    use crate::common::RpcQueryResponseExt;
+    use color_eyre::eyre::WrapErr;
+
     let access_key = rpc_query_response
         .access_key_view()
         .wrap_err("Error current_nonce")?;
