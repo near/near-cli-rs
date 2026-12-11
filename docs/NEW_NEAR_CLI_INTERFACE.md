@@ -76,6 +76,7 @@ contract
     - as-read-only <account-id> <function-name> <function-args> network <"mainnet"|"testnet"|...> <now|at-timestamp|at-block-height|at-block-hash>
     - as-transaction <account-id> <function-name> <function-args> --prepaid-gas <prepaid-gas> --attached-deposit <deposit-amount> network <"mainnet"|"testnet"|...>
       - transaction signature options here (see below)
+    - as-external-call <account-id> <payload> [--state-init <base64>] network-config <"mainnet"|"testnet"|...> <send [--wait-until <status>]|display>
 
   - deploy <account-id> use-file <path-to-wasm-file>
 

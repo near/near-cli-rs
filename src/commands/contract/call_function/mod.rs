@@ -2,6 +2,7 @@ use inquire::Text;
 use near_abi::AbiFunctionKind;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
+mod as_external_call;
 mod as_read_only;
 mod as_transaction;
 pub mod call_function_args_type;
@@ -18,12 +19,17 @@ pub struct CallFunctionCommands {
 #[strum_discriminants(derive(EnumMessage, EnumIter))]
 /// Сhoose action for account:
 pub enum CallFunctionActions {
-    #[strum_discriminants(strum(message = "as-read-only    - Calling a view method"))]
+    #[strum_discriminants(strum(message = "as-read-only      - Calling a view method"))]
     /// Calling a view method
     AsReadOnly(self::as_read_only::CallFunctionView),
-    #[strum_discriminants(strum(message = "as-transaction  - Calling a change method"))]
+    #[strum_discriminants(strum(message = "as-transaction    - Calling a change method"))]
     /// Calling a change method
     AsTransaction(self::as_transaction::CallFunction),
+    #[strum_discriminants(strum(
+        message = "as-external-call  - Sending an external contract call (NEP-667), with no signer"
+    ))]
+    /// Sending an external contract call (NEP-667), with no signer
+    AsExternalCall(self::as_external_call::ExternalCall),
 }
 
 pub fn input_call_function_name(
