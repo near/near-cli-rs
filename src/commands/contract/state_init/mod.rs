@@ -3,17 +3,41 @@ use serde_with::{base64::Base64, serde_as};
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
-#[interactive_clap(context = crate::GlobalContext)]
+#[interactive_clap(input_context = crate::GlobalContext)]
+#[interactive_clap(output_context = DeterministicStateInitContext)]
 pub struct StateInit {
     #[interactive_clap(subcommand)]
     state_init: StateInitModeCommand,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeterministicStateInitContext(crate::GlobalContext);
+
+impl DeterministicStateInitContext {
+    pub fn from_previous_context(
+        previous_context: crate::GlobalContext,
+        _scope: &<StateInit as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
+    ) -> color_eyre::eyre::Result<Self> {
+        crate::common::warn_deprecated_deterministic_state_init(
+            previous_context.verbosity,
+            "near contract deterministic-state-init",
+            "near contract state-init",
+        );
+        Ok(Self(previous_context))
+    }
+}
+
+impl From<DeterministicStateInitContext> for crate::GlobalContext {
+    fn from(item: DeterministicStateInitContext) -> Self {
+        item.0
+    }
 }
 
 #[derive(Debug, EnumDiscriminants, Clone, interactive_clap::InteractiveClap)]
 #[interactive_clap(context = crate::GlobalContext)]
 #[strum_discriminants(derive(EnumMessage, EnumIter))]
 #[non_exhaustive]
-/// Provide state-init details:
+/// Provide legacy deterministic state-init (NEP-616) details:
 pub enum StateInitModeCommand {
     #[strum_discriminants(strum(
         message = "use-global-hash       - Use a global contract code hash"
@@ -206,10 +230,8 @@ impl StateInitFromJsonContext {
         previous_context: crate::GlobalContext,
         scope: &<StateInitFromJson as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        let state_init = serde_json::from_str::<
-            near_primitives::deterministic_account_id::DeterministicAccountStateInit,
-        >(&scope.state_init_json)
-        .wrap_err("Failed to parse JSON-serialized StateInit")?;
+        let state_init =
+            crate::common::parse_json_deterministic_state_init(&scope.state_init_json)?;
         Ok(Self(StateInitDataContext::new(
             previous_context,
             state_init,
@@ -247,10 +269,7 @@ impl StateInitFromJsonFileContext {
                 scope.file_path.0.display()
             )
         })?;
-        let state_init = serde_json::from_str::<
-            near_primitives::deterministic_account_id::DeterministicAccountStateInit,
-        >(&json_str)
-        .wrap_err("Failed to parse JSON-serialized StateInit")?;
+        let state_init = crate::common::parse_json_deterministic_state_init(&json_str)?;
         Ok(Self(StateInitDataContext::new(
             previous_context,
             state_init,
@@ -640,33 +659,36 @@ impl From<SignerAccountIdContext> for crate::commands::ActionContext {
     fn from(item: SignerAccountIdContext) -> Self {
         let signer_id = item.signer_account_id.clone();
         let receiver_id = item.receiver_account_id.clone();
+        let offline = item.global_context.offline;
 
         let get_prepopulated_transaction_after_getting_network_callback: crate::commands::GetPrepopulatedTransactionAfterGettingNetworkCallback =
             std::sync::Arc::new({
                 move |network_config| {
-                    use crate::common::JsonRpcClientExt as _;
-                    let receiver_id = &item.receiver_account_id;
-                    let result = network_config
-                        .json_rpc_client()
-                        .blocking_call_view_account(
-                            receiver_id,
-                            near_primitives::types::Finality::Final.into(),
-                        );
-                    // Best-effort check — only cancel if we positively confirm account exists.
-                    // All errors (UnknownAccount, network timeout, connection refused, etc.)
-                    // are treated as "proceed" to support the sign-later offline signing flow,
-                    // where the network may be unreachable at transaction construction time.
-                    if result.is_ok() {
-                        eprintln!(
-                            "\nDeterministic account <{}> already exists on <{}> network. No transaction needed.",
-                            receiver_id,
-                            network_config.network_name,
-                        );
-                        return Ok(crate::commands::PrepopulatedTransaction {
-                            signer_id: item.signer_account_id.clone(),
-                            receiver_id: item.receiver_account_id.clone(),
-                            actions: vec![],
-                        });
+                    if !offline {
+                        use crate::common::JsonRpcClientExt as _;
+                        let receiver_id = &item.receiver_account_id;
+                        let result = network_config
+                            .json_rpc_client()
+                            .blocking_call_view_account(
+                                receiver_id,
+                                near_primitives::types::Finality::Final.into(),
+                            );
+                        // Best-effort check — only cancel if we positively confirm account exists.
+                        // All errors (UnknownAccount, network timeout, connection refused, etc.)
+                        // are treated as "proceed" to support the sign-later offline signing flow,
+                        // where the network may be unreachable at transaction construction time.
+                        if result.is_ok() {
+                            eprintln!(
+                                "\nDeterministic account <{}> already exists on <{}> network. No transaction needed.",
+                                receiver_id,
+                                network_config.network_name,
+                            );
+                            return Ok(crate::commands::PrepopulatedTransaction {
+                                signer_id: item.signer_account_id.clone(),
+                                receiver_id: item.receiver_account_id.clone(),
+                                actions: vec![],
+                            });
+                        }
                     }
                     Ok(crate::commands::PrepopulatedTransaction {
                         signer_id: item.signer_account_id.clone(),
