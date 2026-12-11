@@ -7,8 +7,8 @@ pub use get_validator_list::{
 };
 pub use universal_state_init::{
     build_key_only_universal_state_init, build_universal_state_init, derive_universal_account_id,
-    parse_borsh_universal_state_init, parse_json_universal_state_init,
-    warn_deprecated_deterministic_state_init,
+    parse_borsh_universal_state_init, parse_json_deterministic_state_init,
+    parse_json_universal_state_init, warn_deprecated_deterministic_state_init,
 };
 
 use std::collections::{HashSet, VecDeque};

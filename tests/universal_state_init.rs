@@ -515,10 +515,74 @@ fn test_legacy_deterministic_payloads_rejected_with_migration_hint() {
         );
     }
 
-    // Legacy scripted `state-init use-global-hash ... data-from-json ... inspect` must fail
-    // loudly with a clap error rather than silently producing a wrong address.
-    let legacy_script_out = near_cmd(&config_home)
+    // Unknown JSON fields (such as camelCase `accessKeys`) must be rejected rather than silently
+    // deriving an empty 0u account with no controlling key.
+    let camel_case_out = near_cmd(&config_home)
         .args([
+            "contract",
+            "state-init",
+            "from-json",
+            &format!(r#"{{"v1":{{"accessKeys":["{ED25519_PK_1}"]}}}}"#),
+            "inspect",
+            "account-id",
+        ])
+        .output()
+        .unwrap();
+    assert!(!camel_case_out.status.success());
+    let camel_stderr = String::from_utf8_lossy(&camel_case_out.stderr);
+    assert!(
+        camel_stderr.contains("accessKeys"),
+        "stderr: {camel_stderr}"
+    );
+    assert!(
+        !camel_stderr.contains("deterministic-state-init"),
+        "stderr: {camel_stderr}"
+    );
+
+    // Uppercase `V1` with `access_keys` must NOT trigger the legacy 0s migration hint, and
+    // `deterministic-state-init` must also reject `access_keys` rather than silently dropping them.
+    let miscased_universal = format!(
+        r#"{{"V1":{{"code":{{"hash":"{CODE_HASH_0X22}"}},"data":{{}},"access_keys":["{ED25519_PK_1}"]}}}}"#
+    );
+    let miscased_out = near_cmd(&config_home)
+        .args([
+            "contract",
+            "state-init",
+            "from-json",
+            &miscased_universal,
+            "inspect",
+            "account-id",
+        ])
+        .output()
+        .unwrap();
+    assert!(!miscased_out.status.success());
+    assert!(
+        !String::from_utf8_lossy(&miscased_out.stderr).contains("deterministic-state-init"),
+        "stderr: {}",
+        String::from_utf8_lossy(&miscased_out.stderr)
+    );
+    let legacy_drop_out = near_cmd(&config_home)
+        .args([
+            "contract",
+            "deterministic-state-init",
+            "from-json",
+            &miscased_universal,
+            "inspect",
+            "account-id",
+        ])
+        .output()
+        .unwrap();
+    assert!(!legacy_drop_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&legacy_drop_out.stderr).contains("access_keys"),
+        "stderr: {}",
+        String::from_utf8_lossy(&legacy_drop_out.stderr)
+    );
+
+    // Legacy scripted `state-init use-global-hash ... data-from-json ... inspect|deposit` must
+    // fail loudly with a clap error AND print a migration hint pointing to `deterministic-state-init`.
+    for legacy_args in [
+        vec![
             "contract",
             "state-init",
             "use-global-hash",
@@ -527,10 +591,54 @@ fn test_legacy_deterministic_payloads_rejected_with_migration_hint() {
             "{}",
             "inspect",
             "account-id",
-        ])
+        ],
+        vec![
+            "transaction",
+            "construct-transaction",
+            "alice.near",
+            "state-init",
+            "use-global-hash",
+            CODE_HASH_0X22,
+            "data-from-json",
+            "{}",
+            "deposit",
+            "0 NEAR",
+            "skip",
+            "network-config",
+            "sandbox",
+            "sign-later",
+            "--signer-public-key",
+            DUMMY_PUBLIC_KEY,
+            "--nonce",
+            "0",
+            "--block-hash",
+            DUMMY_BLOCK_HASH,
+            "display",
+        ],
+    ] {
+        let out = near_cmd(&config_home).args(&legacy_args).output().unwrap();
+        assert!(
+            !out.status.success(),
+            "{legacy_args:?} unexpectedly succeeded"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("deterministic-state-init") && stderr.contains("no-access-keys"),
+            "{legacy_args:?} missing migration hint: {stderr}"
+        );
+    }
+
+    // Genuine invalid flags on `state-init` must not trigger the legacy builder hint.
+    let bogus_flag_out = near_cmd(&config_home)
+        .args(["contract", "state-init", "--definitely-not-a-flag"])
         .output()
         .unwrap();
-    assert!(!legacy_script_out.status.success());
+    assert!(!bogus_flag_out.status.success());
+    assert!(
+        !String::from_utf8_lossy(&bogus_flag_out.stderr).contains("deterministic-state-init"),
+        "unexpected legacy hint on invalid flag: {}",
+        String::from_utf8_lossy(&bogus_flag_out.stderr)
+    );
 }
 
 #[test]

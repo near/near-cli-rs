@@ -204,6 +204,14 @@ fn build_reconstructed_cli_args(
         }
     };
 
+    if remaining_actions.len() > super::construct_transaction::MAX_CONSTRUCT_TRANSACTION_ACTIONS {
+        color_eyre::eyre::bail!(
+            "Cannot reconstruct transaction: it requires {} `add-action` steps, but `construct-transaction` supports at most {}.",
+            remaining_actions.len(),
+            super::construct_transaction::MAX_CONSTRUCT_TRANSACTION_ACTIONS
+        );
+    }
+
     let cmd = crate::commands::CliTopLevelCommand::Transaction(CliTransactionCommands {
         transaction_actions: Some(CliTransactionActions::ConstructTransaction(
             CliConstructTransaction {
@@ -1033,6 +1041,53 @@ mod tests {
         )))
         .unwrap_err();
         assert!(err.to_string().contains("first action"), "{err}");
+    }
+
+    #[test]
+    fn enforces_construct_transaction_add_action_limit() {
+        use clap::Parser;
+        use near_primitives::action::UniversalStateInitAction;
+        use near_primitives::universal_state_init::{UniversalStateInit, UniversalStateInitV1};
+
+        let state_init = UniversalStateInit::V1(UniversalStateInitV1 {
+            code: None,
+            data: std::collections::BTreeMap::new(),
+            access_keys: std::collections::BTreeSet::from([near_crypto::PublicKeyHandle::MlDsa65(
+                near_crypto::MlDsa65PublicKeyHandle([0x11; 32]),
+            )]),
+        });
+        let raw = state_init.to_raw();
+        let receiver_id = near_primitives::utils::derive_universal_account_id(&raw);
+        let max = super::super::construct_transaction::MAX_CONSTRUCT_TRANSACTION_ACTIONS;
+
+        let make_tx = |extra_transfers: usize| {
+            let mut actions = vec![Action::UniversalStateInit(Box::new(
+                UniversalStateInitAction {
+                    state_init: raw.clone(),
+                    deposit: near_token::NearToken::from_near(0),
+                },
+            ))];
+            actions.extend((0..extra_transfers).map(|_| {
+                Action::Transfer(near_primitives::transaction::TransferAction {
+                    deposit: near_token::NearToken::from_yoctonear(1),
+                })
+            }));
+            crate::commands::PrepopulatedTransaction {
+                signer_id: "sender.near".parse().unwrap(),
+                receiver_id: receiver_id.clone(),
+                actions,
+            }
+        };
+
+        let ok_args = reconstruct_tx(make_tx(max)).unwrap();
+        let parsed = TestCli::try_parse_from(std::iter::once("near".to_owned()).chain(ok_args));
+        assert!(parsed.is_ok(), "failed to parse max-action tx: {parsed:?}");
+
+        let err = reconstruct_tx(make_tx(max + 1)).unwrap_err();
+        assert!(
+            err.to_string().contains(&format!("at most {max}")),
+            "unexpected error for >{max} actions: {err}"
+        );
     }
 }
 

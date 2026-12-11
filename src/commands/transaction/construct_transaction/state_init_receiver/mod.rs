@@ -240,10 +240,8 @@ impl StateInitFromJsonContext {
         previous_context: super::ConstructTransactionSenderContext,
         scope: &<StateInitFromJson as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        let state_init = serde_json::from_str::<
-            near_primitives::deterministic_account_id::DeterministicAccountStateInit,
-        >(&scope.state_init_json)
-        .wrap_err("Failed to parse JSON-serialized StateInit")?;
+        let state_init =
+            crate::common::parse_json_deterministic_state_init(&scope.state_init_json)?;
         let receiver_account_id =
             near_primitives::utils::derive_near_deterministic_account_id(&state_init);
         Ok(Self(StateInitDataContext {
@@ -285,10 +283,7 @@ impl StateInitFromJsonFileContext {
                 scope.file_path.0.display()
             )
         })?;
-        let state_init = serde_json::from_str::<
-            near_primitives::deterministic_account_id::DeterministicAccountStateInit,
-        >(&json_str)
-        .wrap_err("Failed to parse JSON-serialized StateInit")?;
+        let state_init = crate::common::parse_json_deterministic_state_init(&json_str)?;
         let receiver_account_id =
             near_primitives::utils::derive_near_deterministic_account_id(&state_init);
         Ok(Self(StateInitDataContext {

@@ -2,16 +2,56 @@ use borsh::BorshDeserialize;
 use color_eyre::owo_colors::OwoColorize;
 use near_crypto::PublicKeyHandle;
 use near_primitives::action::GlobalContractIdentifier;
-use near_primitives::deterministic_account_id::DeterministicAccountStateInit;
+use near_primitives::deterministic_account_id::{
+    DeterministicAccountStateInit, DeterministicAccountStateInitV1,
+};
 use near_primitives::types::AccountId;
 use near_primitives::universal_state_init::{
     RawStateInit, UniversalStateInit, UniversalStateInitV1,
 };
+use serde_with::{base64::Base64, serde_as};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LEGACY_STATE_INIT_MIGRATION_HINT: &str = "Hint: this payload looks like a legacy deterministic StateInit (NEP-616 / `0s`). \
 `state-init` now expects UniversalStateInit (NEP-655 / `0u`). \
 Use the deprecated `deterministic-state-init` command to work with legacy `0s` payloads.";
+
+// Strict CLI deserializers reject typos such as `accessKeys` instead of silently
+// dropping unknown fields via `UniversalStateInitV1`'s serde defaults and deriving
+// an unintended account ID.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum StrictUniversalStateInit {
+    V1(StrictUniversalStateInitV1),
+}
+
+#[serde_as]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictUniversalStateInitV1 {
+    #[serde(default)]
+    code: Option<GlobalContractIdentifier>,
+    #[serde_as(as = "BTreeMap<Base64, Base64>")]
+    #[serde(default)]
+    data: BTreeMap<Vec<u8>, Vec<u8>>,
+    #[serde(default)]
+    access_keys: BTreeSet<PublicKeyHandle>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+enum StrictDeterministicAccountStateInit {
+    V1(StrictDeterministicAccountStateInitV1),
+}
+
+#[serde_as]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictDeterministicAccountStateInitV1 {
+    code: GlobalContractIdentifier,
+    #[serde_as(as = "BTreeMap<Base64, Base64>")]
+    data: BTreeMap<Vec<u8>, Vec<u8>>,
+}
 
 pub fn warn_deprecated_deterministic_state_init(
     verbosity: crate::Verbosity,
@@ -41,18 +81,39 @@ pub fn parse_borsh_universal_state_init(
     })
 }
 
+pub fn parse_json_deterministic_state_init(
+    input: &str,
+) -> color_eyre::eyre::Result<DeterministicAccountStateInit> {
+    serde_json::from_str::<StrictDeterministicAccountStateInit>(input)
+        .map(|StrictDeterministicAccountStateInit::V1(v1)| {
+            DeterministicAccountStateInit::V1(DeterministicAccountStateInitV1 {
+                code: v1.code,
+                data: v1.data,
+            })
+        })
+        .map_err(|err| color_eyre::eyre::eyre!("Failed to parse JSON-serialized StateInit: {err}"))
+}
+
 pub fn parse_json_universal_state_init(
     input: &str,
 ) -> color_eyre::eyre::Result<UniversalStateInit> {
-    serde_json::from_str::<UniversalStateInit>(input).map_err(|err| {
-        if serde_json::from_str::<DeterministicAccountStateInit>(input).is_ok() {
-            color_eyre::eyre::eyre!(
-                "Failed to parse JSON-serialized UniversalStateInit: {err}\n{LEGACY_STATE_INIT_MIGRATION_HINT}"
-            )
-        } else {
-            color_eyre::eyre::eyre!("Failed to parse JSON-serialized UniversalStateInit: {err}")
-        }
-    })
+    serde_json::from_str::<StrictUniversalStateInit>(input)
+        .map(|StrictUniversalStateInit::V1(v1)| {
+            UniversalStateInit::V1(UniversalStateInitV1 {
+                code: v1.code,
+                data: v1.data,
+                access_keys: v1.access_keys,
+            })
+        })
+        .map_err(|err| {
+            if serde_json::from_str::<StrictDeterministicAccountStateInit>(input).is_ok() {
+                color_eyre::eyre::eyre!(
+                    "Failed to parse JSON-serialized UniversalStateInit: {err}\n{LEGACY_STATE_INIT_MIGRATION_HINT}"
+                )
+            } else {
+                color_eyre::eyre::eyre!("Failed to parse JSON-serialized UniversalStateInit: {err}")
+            }
+        })
 }
 
 pub fn build_universal_state_init(
@@ -142,11 +203,50 @@ mod tests {
         let json = serde_json::to_string(&state_init).unwrap();
         assert_eq!(parse_json_universal_state_init(&json).unwrap(), state_init);
 
+        // Empty and explicit-default V1 payloads remain valid.
+        let empty = build_universal_state_init(None, BTreeMap::new(), []);
+        assert_eq!(
+            parse_json_universal_state_init(r#"{"v1":{}}"#).unwrap(),
+            empty
+        );
+        assert_eq!(
+            parse_json_universal_state_init(r#"{"v1":{"code":null,"data":{},"access_keys":[]}}"#)
+                .unwrap(),
+            empty
+        );
+
         let bad_err =
             parse_json_universal_state_init(r#"{"v1":{"code":"not-a-contract"}}"#).unwrap_err();
         assert!(
             !bad_err.to_string().contains("deterministic-state-init"),
             "{bad_err}"
+        );
+
+        // Unknown fields (e.g. camelCase `accessKeys`) must fail rather than silently dropping keys.
+        let typo_err = parse_json_universal_state_init(
+            r#"{"v1":{"accessKeys":["ed25519:GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB"]}}"#,
+        )
+        .unwrap_err();
+        assert!(typo_err.to_string().contains("accessKeys"), "{typo_err}");
+        assert!(
+            !typo_err.to_string().contains("deterministic-state-init"),
+            "{typo_err}"
+        );
+
+        // Mis-cased uppercase `V1` that carries `access_keys` is NOT a legacy 0s payload:
+        // neither the universal migration hint nor the legacy parser may accept/drop `access_keys`.
+        let miscased_universal = r#"{"V1":{"code":{"hash":"3JF3sEqM796hk5WFqA6EtmEwJQ9quALszsfJyvXNQKy3"},"data":{},"access_keys":["ed25519:GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB"]}}"#;
+        let miscased_err = parse_json_universal_state_init(miscased_universal).unwrap_err();
+        assert!(
+            !miscased_err
+                .to_string()
+                .contains("deterministic-state-init"),
+            "unexpected legacy hint on payload with access_keys: {miscased_err}"
+        );
+        let legacy_err = parse_json_deterministic_state_init(miscased_universal).unwrap_err();
+        assert!(
+            legacy_err.to_string().contains("access_keys"),
+            "{legacy_err}"
         );
     }
 
