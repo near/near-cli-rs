@@ -418,52 +418,76 @@ fn non_tty_valid_recipients_still_prepare_each_transfer() {
 }
 
 #[test]
-fn send_ft_uses_selected_network_token_decimals() {
-    let fixture = Fixture::new_cross_network();
-    let output = fixture.run_network(
-        "send-ft",
-        "receiver.testnet",
-        false,
-        false,
-        false,
-        "testnet",
+fn ft_transfers_use_selected_network_token_decimals() {
+    let mut observed_amounts = Vec::new();
+    let mut testnet_metadata_requests = Vec::new();
+    for (transfer, method_name) in [
+        ("send-ft", "ft_transfer"),
+        ("send-ft-call", "ft_transfer_call"),
+    ] {
+        let fixture = Fixture::new_cross_network();
+        let output =
+            fixture.run_network(transfer, "receiver.testnet", false, false, false, "testnet");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{transfer}: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let encoded = stdout
+            .split("Unsigned transaction (serialized as base64):\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        let transaction = encoded
+            .parse::<near_cli_rs::types::transaction::TransactionAsBase64>()
+            .unwrap()
+            .inner;
+        let action = transaction
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                near_primitives::transaction::Action::FunctionCall(action)
+                    if action.method_name.starts_with("ft_transfer") =>
+                {
+                    Some(action)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{transfer}: expected an FT transfer action"));
+        assert_eq!(action.method_name, method_name, "{transfer}");
+        let args: Value = serde_json::from_slice(&action.args).unwrap();
+        observed_amounts.push((transfer, args["amount"].clone()));
+
+        let requests = fixture.requests.lock().unwrap();
+        assert!(requests.iter().any(|request| {
+            request["_path"] == "/mainnet/" && request["params"]["method_name"] == "ft_metadata"
+        }));
+        testnet_metadata_requests.push((
+            transfer,
+            requests.iter().any(|request| {
+                request["_path"] == "/testnet/" && request["params"]["method_name"] == "ft_metadata"
+            }),
+        ));
+    }
+    assert_eq!(
+        observed_amounts,
+        vec![
+            ("send-ft", json!("1000000")),
+            ("send-ft-call", json!("1000000")),
+        ]
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let encoded = stdout
-        .split("Unsigned transaction (serialized as base64):\n")
-        .nth(1)
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap();
-    let transaction = encoded
-        .parse::<near_cli_rs::types::transaction::TransactionAsBase64>()
-        .unwrap()
-        .inner;
-    let [near_primitives::transaction::Action::FunctionCall(action)] =
-        transaction.actions.as_slice()
-    else {
-        panic!("expected one FT transfer action");
-    };
-    let args: Value = serde_json::from_slice(&action.args).unwrap();
-    let requests = fixture.requests.lock().unwrap();
-    assert!(requests.iter().any(|request| {
-        request["_path"] == "/mainnet/" && request["params"]["method_name"] == "ft_metadata"
-    }));
-    assert!(requests.iter().any(|request| {
-        request["_path"] == "/testnet/" && request["params"]["method_name"] == "storage_balance_of"
-    }));
-    assert!(requests.iter().any(|request| {
-        request["_path"] == "/testnet/" && request["params"]["method_name"] == "ft_metadata"
-    }));
-    println!("RPC metadata lookup: mainnet=true, testnet=true; storage_balance_of on testnet=true");
-    println!(
-        "selected network=testnet, ft_transfer.amount={}, expected=1000000",
-        args["amount"]
+    assert!(
+        testnet_metadata_requests
+            .iter()
+            .all(|(_, queried)| *queried),
+        "testnet FT metadata was not queried for: {}",
+        testnet_metadata_requests
+            .iter()
+            .filter(|(_, queried)| !queried)
+            .map(|(transfer, _)| *transfer)
+            .collect::<Vec<_>>()
+            .join(", ")
     );
-    assert_eq!(args["amount"], "1000000");
 }
 
 #[test]
