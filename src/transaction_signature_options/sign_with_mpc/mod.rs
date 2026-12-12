@@ -623,7 +623,12 @@ impl From<DepositContext> for crate::commands::TransactionContext {
 
                 match outcome_view.transaction {
                     near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
-                        if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
+                        if outcome_view.transaction_outcome.id == original_transaction_hash {
+                            original_on_after_sending_transaction_callback(
+                                outcome_view,
+                                network_config,
+                            )?;
+                        } else if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
                             signed_transaction_view.actions.first()
                                 && method_name == "add_proposal"
                                     && let Ok(Some(proposal)) = serde_json::from_slice::<serde_json::Value>(args).map(|parsed_args| parsed_args.get("proposal").cloned())
@@ -640,12 +645,6 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                                                     suppress_function_return_value,
                                                 )?;
                                             }
-                        if outcome_view.transaction_outcome.id == original_transaction_hash {
-                            original_on_after_sending_transaction_callback(
-                                outcome_view,
-                                network_config,
-                            )?;
-                        }
                         Ok(())
                     },
                     near_primitives::views::TransactionEnvelopeView::Unsigned(ref _ecc_transaction_view) => {
