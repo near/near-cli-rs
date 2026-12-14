@@ -380,6 +380,11 @@ pub struct DepositContext {
     mpc_sign_request_serialized: Vec<u8>,
     global_context: crate::GlobalContext,
     network_config: crate::config::NetworkConfig,
+    on_before_sending_transaction_callback:
+        crate::transaction_signature_options::OnBeforeSendingTransactionCallback,
+    on_after_sending_transaction_callback:
+        crate::transaction_signature_options::OnAfterSendingTransactionCallback,
+    suppress_function_return_value: bool,
     on_sending_delegate_action_callback:
         Option<crate::transaction_signature_options::OnSendingDelegateActionCallback>,
     sign_as_delegate_action: bool,
@@ -454,6 +459,15 @@ impl DepositContext {
             mpc_sign_request_serialized,
             global_context: previous_context.tx_context.global_context,
             network_config: previous_context.tx_context.network_config,
+            on_before_sending_transaction_callback: previous_context
+                .tx_context
+                .on_before_sending_transaction_callback,
+            on_after_sending_transaction_callback: previous_context
+                .tx_context
+                .on_after_sending_transaction_callback,
+            suppress_function_return_value: previous_context
+                .tx_context
+                .suppress_function_return_value,
             on_sending_delegate_action_callback: previous_context
                 .tx_context
                 .on_sending_delegate_action_callback,
@@ -513,7 +527,17 @@ impl From<DepositContext> for crate::commands::TransactionContext {
 
         let original_transaction_for_signing = item.original_payload_transaction.clone();
         let original_transaction_for_after_send = item.original_payload_transaction.clone();
+        let original_transaction_hash = item.original_payload_transaction.get_hash_and_size().0;
         let global_context_for_after_send = item.global_context.clone();
+        let original_on_before_sending_transaction_callback =
+            item.on_before_sending_transaction_callback.clone();
+        let original_on_before_sending_transaction_callback_for_dao =
+            original_on_before_sending_transaction_callback.clone();
+        let original_on_after_sending_transaction_callback =
+            item.on_after_sending_transaction_callback.clone();
+        let original_on_after_sending_transaction_callback_for_dao =
+            original_on_after_sending_transaction_callback.clone();
+        let suppress_function_return_value = item.suppress_function_return_value;
 
         let on_after_signing_callback: crate::commands::OnAfterSigningCallback =
             std::sync::Arc::new({
@@ -599,7 +623,12 @@ impl From<DepositContext> for crate::commands::TransactionContext {
 
                 match outcome_view.transaction {
                     near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
-                        if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
+                        if outcome_view.transaction_outcome.id == original_transaction_hash {
+                            original_on_after_sending_transaction_callback(
+                                outcome_view,
+                                network_config,
+                            )?;
+                        } else if let Some(near_primitives::views::ActionView::FunctionCall { method_name, args, .. }) =
                             signed_transaction_view.actions.first()
                                 && method_name == "add_proposal"
                                     && let Ok(Some(proposal)) = serde_json::from_slice::<serde_json::Value>(args).map(|parsed_args| parsed_args.get("proposal").cloned())
@@ -609,6 +638,11 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                                                     &global_context,
                                                     network_config,
                                                     &unsigned_transaction,
+                                                    original_on_before_sending_transaction_callback_for_dao
+                                                        .clone(),
+                                                    original_on_after_sending_transaction_callback_for_dao
+                                                        .clone(),
+                                                    suppress_function_return_value,
                                                 )?;
                                             }
                         Ok(())
@@ -622,6 +656,21 @@ impl From<DepositContext> for crate::commands::TransactionContext {
             }
         });
 
+        let on_before_sending_transaction_callback: crate::transaction_signature_options::OnBeforeSendingTransactionCallback =
+            std::sync::Arc::new(move |signed_transaction, network_config| {
+                match signed_transaction {
+                    crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
+                        transaction,
+                    ) if transaction.get_hash() == original_transaction_hash => {
+                        original_on_before_sending_transaction_callback(
+                            signed_transaction,
+                            network_config,
+                        )
+                    }
+                    _ => Ok(String::new()),
+                }
+            });
+
         Self {
             global_context: item.global_context,
             network_config: item.network_config,
@@ -630,13 +679,11 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                 |_prepopulated_unsigned_transaction, _network_config| Ok(()),
             ),
             on_after_signing_callback,
-            on_before_sending_transaction_callback: std::sync::Arc::new(
-                |_signed_transaction, _network_config| Ok(String::new()),
-            ),
+            on_before_sending_transaction_callback,
             on_after_sending_transaction_callback,
             on_sending_delegate_action_callback: item.on_sending_delegate_action_callback,
             sign_as_delegate_action: item.sign_as_delegate_action,
-            suppress_function_return_value: false,
+            suppress_function_return_value,
         }
     }
 }
@@ -659,6 +706,9 @@ pub fn dao_sign_with_mpc_after_send_flow(
     global_context: &crate::GlobalContext,
     network_config: &crate::config::NetworkConfig,
     unsigned_mpc_transaction: &near_primitives::transaction::Transaction,
+    on_before_sending_transaction_callback: crate::transaction_signature_options::OnBeforeSendingTransactionCallback,
+    on_after_sending_transaction_callback: crate::transaction_signature_options::OnAfterSendingTransactionCallback,
+    suppress_function_return_value: bool,
 ) -> color_eyre::eyre::Result<()> {
     use tracing_indicatif::suspend_tracing_indicatif;
 
@@ -710,16 +760,10 @@ pub fn dao_sign_with_mpc_after_send_flow(
             crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction
             ),
-        on_before_sending_transaction_callback:
-            std::sync::Arc::new(
-                |_signed_transaction, _network_config| Ok(String::new()),
-        ),
-        on_after_sending_transaction_callback:
-            std::sync::Arc::new(
-                |_outcome_view, _network_config| Ok(()),
-        ),
+        on_before_sending_transaction_callback,
+        on_after_sending_transaction_callback,
         on_sending_delegate_action_callback: None,
-        suppress_function_return_value: false,
+        suppress_function_return_value,
     };
 
     prompt_and_submit(submit_context)
@@ -891,4 +935,168 @@ fn prompt_and_submit(submit_context: super::SubmitContext) -> color_eyre::eyre::
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use near_primitives::{
+        hash::CryptoHash,
+        transaction::{Transaction, TransactionV0},
+        views::{
+            ExecutionMetadataView, ExecutionOutcomeView, ExecutionOutcomeWithIdView,
+            ExecutionStatusView, FinalExecutionOutcomeView, FinalExecutionStatus,
+            SignedTransactionView, TransactionEnvelopeView,
+        },
+    };
+
+    use super::DepositContext;
+    use crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction;
+
+    fn transaction(receiver_id: &str) -> Transaction {
+        Transaction::V0(TransactionV0 {
+            signer_id: "signer.testnet".parse().unwrap(),
+            receiver_id: receiver_id.parse().unwrap(),
+            public_key: near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
+            nonce: 1,
+            block_hash: CryptoHash::default(),
+            actions: Vec::new(),
+        })
+    }
+
+    fn outcome_view(transaction_outcome_id: CryptoHash) -> FinalExecutionOutcomeView {
+        FinalExecutionOutcomeView {
+            status: FinalExecutionStatus::SuccessValue(Vec::new()),
+            transaction: TransactionEnvelopeView::Signed(SignedTransactionView {
+                signer_id: "signer.testnet".parse().unwrap(),
+                public_key: near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
+                nonce: 1,
+                receiver_id: "receiver.testnet".parse().unwrap(),
+                actions: Vec::new(),
+                _priority_fee: 0,
+                signature: near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
+                hash: CryptoHash::default(),
+                nonce_index: None,
+                nonce_mode: None,
+            }),
+            transaction_outcome: ExecutionOutcomeWithIdView {
+                proof: Vec::new(),
+                block_hash: CryptoHash::default(),
+                id: transaction_outcome_id,
+                outcome: ExecutionOutcomeView {
+                    logs: Vec::new(),
+                    receipt_ids: Vec::new(),
+                    gas_burnt: near_primitives::types::Gas::ZERO,
+                    tokens_burnt: crate::types::near_token::NearToken::from_yoctonear(0).into(),
+                    executor_id: "signer.testnet".parse().unwrap(),
+                    status: ExecutionStatusView::SuccessValue(Vec::new()),
+                    metadata: ExecutionMetadataView {
+                        version: 1,
+                        gas_profile: None,
+                        contracts: None,
+                    },
+                },
+            },
+            receipts_outcome: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn callbacks_only_run_for_the_original_transaction_and_preserve_suppression() {
+        let original_transaction = transaction("receiver.testnet");
+        let original_transaction_hash = original_transaction.get_hash_and_size().0;
+        let other_transaction = transaction("other.testnet");
+        let before_calls = Arc::new(AtomicUsize::new(0));
+        let after_calls = Arc::new(AtomicUsize::new(0));
+
+        let before_calls_for_callback = before_calls.clone();
+        let on_before_sending_transaction_callback: crate::transaction_signature_options::OnBeforeSendingTransactionCallback =
+            Arc::new(move |_signed_transaction, _network_config| {
+                before_calls_for_callback.fetch_add(1, Ordering::SeqCst);
+                Ok("saved".to_string())
+            });
+
+        let after_calls_for_callback = after_calls.clone();
+        let on_after_sending_transaction_callback: crate::transaction_signature_options::OnAfterSendingTransactionCallback =
+            Arc::new(move |_outcome_view, _network_config| {
+                after_calls_for_callback.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            });
+
+        let config = crate::config::Config::default();
+        let network_config = config.network_connection.get("testnet").unwrap().clone();
+        let global_context = crate::GlobalContext {
+            config,
+            offline: false,
+            verbosity: crate::Verbosity::Quiet,
+        };
+
+        let deposit_context = DepositContext {
+            admin_account_id: "admin.testnet".parse().unwrap(),
+            mpc_contract_address: "v1.signer-prod.testnet".parse().unwrap(),
+            gas: crate::common::NearGas::from_tgas(15),
+            deposit: crate::types::near_token::NearToken::from_yoctonear(1),
+            original_payload_transaction: original_transaction.clone(),
+            mpc_sign_request_serialized: Vec::new(),
+            global_context,
+            network_config,
+            on_before_sending_transaction_callback,
+            on_after_sending_transaction_callback,
+            suppress_function_return_value: true,
+            on_sending_delegate_action_callback: None,
+            sign_as_delegate_action: false,
+        };
+        let transaction_context: crate::commands::TransactionContext = deposit_context.into();
+
+        let original_signed_transaction = near_primitives::transaction::SignedTransaction::new(
+            near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
+            original_transaction,
+        );
+        let original_signed_transaction =
+            SignedTransactionOrSignedDelegateAction::SignedTransaction(original_signed_transaction);
+        assert_eq!(
+            (transaction_context.on_before_sending_transaction_callback)(
+                &original_signed_transaction,
+                &transaction_context.network_config,
+            )
+            .unwrap(),
+            "saved"
+        );
+        assert_eq!(before_calls.load(Ordering::SeqCst), 1);
+
+        let other_signed_transaction = SignedTransactionOrSignedDelegateAction::SignedTransaction(
+            near_primitives::transaction::SignedTransaction::new(
+                near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
+                other_transaction,
+            ),
+        );
+        assert_eq!(
+            (transaction_context.on_before_sending_transaction_callback)(
+                &other_signed_transaction,
+                &transaction_context.network_config,
+            )
+            .unwrap(),
+            ""
+        );
+        assert_eq!(before_calls.load(Ordering::SeqCst), 1);
+
+        (transaction_context.on_after_sending_transaction_callback)(
+            &outcome_view(original_transaction_hash),
+            &transaction_context.network_config,
+        )
+        .unwrap();
+        assert_eq!(after_calls.load(Ordering::SeqCst), 1);
+
+        (transaction_context.on_after_sending_transaction_callback)(
+            &outcome_view(CryptoHash::hash_bytes(b"other transaction")),
+            &transaction_context.network_config,
+        )
+        .unwrap();
+        assert_eq!(after_calls.load(Ordering::SeqCst), 1);
+        assert!(transaction_context.suppress_function_return_value);
+    }
 }
