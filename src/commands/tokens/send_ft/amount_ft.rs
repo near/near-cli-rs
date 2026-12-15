@@ -29,12 +29,11 @@ impl AmountFtContext {
         previous_context: super::FtContractContext,
         scope: &<AmountFt as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        if let crate::types::ft_properties::FungibleTokenTransferAmount::ExactAmount(ft) =
-            &scope.ft_transfer_amount
+        if previous_context.global_context.offline
+            && let crate::types::ft_properties::FungibleTokenTransferAmount::ExactAmount(ft) =
+                &scope.ft_transfer_amount
         {
-            if previous_context.global_context.offline
-                && previous_context.ft_contract.ft_metadata.symbol.is_empty()
-            {
+            if previous_context.ft_contract.ft_metadata.symbol.is_empty() {
                 return Err(color_eyre::Report::msg(
                     "Cannot enter an exact FT amount to transfer in offline mode when FT metadata does not contain symbol information, because the prompt for entering FT amount will not contain token symbol information, and the amount of decimals in the entered amount will not be validated against the decimals specified in FT metadata.",
                 ));
@@ -76,22 +75,28 @@ impl AmountFt {
             )));
         }
 
-        Ok(Some(
-            CustomType::<crate::types::ft_properties::FungibleTokenTransferAmount>::new(&format!(
-                "Enter an FT amount to transfer (example: 10 {symbol} or 0.5 {symbol} or \"all\" to transfer the entire amount of fungible tokens from your account):",
-                symbol = ft_metadata.symbol
-            ))
-            .with_validator(move |ft: &crate::types::ft_properties::FungibleTokenTransferAmount| {
-                match ft.normalize(&ft_metadata) {
+        let message = format!(
+            "Enter an FT amount to transfer (example: 10 {symbol} or 0.5 {symbol} or \"all\" to transfer the entire amount of fungible tokens from your account):",
+            symbol = ft_metadata.symbol
+        );
+        let mut prompt =
+            CustomType::<crate::types::ft_properties::FungibleTokenTransferAmount>::new(&message)
+                .with_formatter(&|ft| ft.to_string());
+
+        if context.global_context.offline {
+            prompt = prompt.with_validator(
+                move |ft: &crate::types::ft_properties::FungibleTokenTransferAmount| match ft
+                    .normalize(&ft_metadata)
+                {
                     Err(err) => Ok(inquire::validator::Validation::Invalid(
                         inquire::validator::ErrorMessage::Custom(err.to_string()),
                     )),
                     Ok(_) => Ok(inquire::validator::Validation::Valid),
-                }
-            })
-            .with_formatter(&|ft| ft.to_string())
-            .prompt()?,
-        ))
+                },
+            );
+        }
+
+        Ok(Some(prompt.prompt()?))
     }
 }
 
