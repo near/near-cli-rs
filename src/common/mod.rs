@@ -2490,6 +2490,13 @@ pub fn print_transaction_status(
 
     let mut logs_info = String::new();
 
+    let external_call_run = match transaction_info.transaction {
+        near_primitives::views::TransactionEnvelopeView::Unsigned(_) => {
+            Some(&transaction_info.transaction_outcome)
+        }
+        near_primitives::views::TransactionEnvelopeView::Signed(_) => None,
+    };
+
     for receipt in &transaction_info.receipts_outcome {
         total_gas_burnt = total_gas_burnt
             .checked_add(receipt.outcome.gas_burnt)
@@ -2497,7 +2504,12 @@ pub fn print_transaction_status(
         total_tokens_burnt = total_tokens_burnt
             .checked_add(receipt.outcome.tokens_burnt)
             .context("overflow while adding transaction status total tokens burnt")?;
+    }
 
+    for receipt in external_call_run
+        .into_iter()
+        .chain(&transaction_info.receipts_outcome)
+    {
         let header = if let near_primitives::views::ExecutionStatusView::Failure(_) =
             receipt.outcome.status
         {
@@ -2552,15 +2564,18 @@ pub fn print_transaction_status(
         );
     }
 
-    if let near_primitives::views::TransactionEnvelopeView::Signed(ref signed_tx_view) =
-        transaction_info.transaction
-        && signed_tx_view.actions.iter().any(|action| {
-            matches!(
-                action,
-                near_primitives::views::ActionView::FunctionCall { .. }
-            )
-        })
-    {
+    let calls_function = match &transaction_info.transaction {
+        near_primitives::views::TransactionEnvelopeView::Signed(signed_tx_view) => {
+            signed_tx_view.actions.iter().any(|action| {
+                matches!(
+                    action,
+                    near_primitives::views::ActionView::FunctionCall { .. }
+                )
+            })
+        }
+        near_primitives::views::TransactionEnvelopeView::Unsigned(_) => true,
+    };
+    if calls_function {
         tracing::info!(
             parent: &tracing::Span::none(),
             "Function execution logs:{}",
