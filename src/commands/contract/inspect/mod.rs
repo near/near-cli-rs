@@ -279,10 +279,15 @@ async fn display_inspect_contract(
     }
 
     match super::get_contract_abi(&json_rpc_client, block_reference, account_id).await {
-        Ok(abi_root) => {
+        Ok(abi) => {
+            let schema_version = abi.schema_version.as_deref().unwrap_or("unknown");
             table.add_row(prettytable::row![
                 Fy->"NEAR ABI version",
-                abi_root.schema_version
+                if abi.has_known_schema_version() {
+                    schema_version.to_owned()
+                } else {
+                    format!("{schema_version} (not a version this CLI was tested with; details are shown as is)")
+                }
             ]);
             table.printstd();
 
@@ -290,7 +295,7 @@ async fn display_inspect_contract(
                 "\n {} (hint: you can download full JSON Schema using `download-abi` command)",
                 "Functions:".yellow()
             );
-            for function in abi_root.body.functions {
+            for function in abi.body.functions {
                 let mut table_func = prettytable::Table::new();
                 table_func.set_format(*prettytable::format::consts::FORMAT_CLEAN);
                 table_func.add_empty_row();
@@ -303,27 +308,19 @@ async fn display_inspect_contract(
                         "...".yellow(),
                         "...".blue()
                     ),
-                    match function.kind {
-                        near_abi::AbiFunctionKind::Call =>
-                            "read-write function - transcation required",
-                        near_abi::AbiFunctionKind::View => "read-only function",
+                    match function.kind.as_str() {
+                        "call" => "read-write function - transcation required",
+                        "view" => "read-only function",
+                        other => other,
                     },
                     function
                         .modifiers
                         .iter()
                         .fold(String::new(), |mut output, modifier| {
-                            let _ = write!(
-                                output,
-                                "{} ",
-                                match modifier {
-                                    near_abi::AbiFunctionModifier::Init => "init".red(),
-                                    near_abi::AbiFunctionModifier::Payable => "payable".red(),
-                                    near_abi::AbiFunctionModifier::Private => "private".red(),
-                                }
-                            );
+                            let _ = write!(output, "{} ", modifier.red());
                             output
                         }),
-                    function.doc.unwrap_or_default()
+                    function.doc.as_deref().unwrap_or_default()
                 )]);
                 table_func.printstd();
 
@@ -337,10 +334,10 @@ async fn display_inspect_contract(
                 ]);
                 table_args.add_row(prettytable::row![
                     "   ",
-                    if function.params.is_empty() {
-                        "No arguments needed".to_string()
-                    } else {
-                        serde_json::to_string_pretty(&function.params).unwrap_or_default()
+                    match &function.params {
+                        Some(params) if !function.takes_no_arguments() =>
+                            super::abi::indent_json(params.get()),
+                        _ => "No arguments needed".to_string(),
                     }
                 ]);
                 table_args.add_row(prettytable::row![
@@ -349,10 +346,9 @@ async fn display_inspect_contract(
                 ]);
                 table_args.add_row(prettytable::row![
                     "   ",
-                    if let Some(result) = function.result {
-                        serde_json::to_string_pretty(&result).unwrap_or_default()
-                    } else {
-                        "No return value".to_string()
+                    match &function.result {
+                        Some(result) => super::abi::indent_json(result.get()),
+                        None => "No return value".to_string(),
                     }
                 ]);
                 table_args.printstd();
