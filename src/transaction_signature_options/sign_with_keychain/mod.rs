@@ -1,7 +1,6 @@
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use inquire::CustomType;
 use near_primitives::transaction::TransactionV0;
-use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::common::JsonRpcClientExt;
 use crate::common::RpcQueryResponseExt;
@@ -157,7 +156,7 @@ impl SignKeychainContext {
                 Some(password) => password,
                 None => {
                     // no access keys found, try the legacy keychain
-                    warning_message("no access keys found in keychain, trying legacy keychain");
+                    tracing::warn!(target: "near_teach_me", "no access keys found in keychain, trying legacy keychain");
                     return from_legacy_keychain(previous_context, scope);
                 }
             }
@@ -276,13 +275,6 @@ impl SignKeychainContext {
             suppress_function_return_value: previous_context.suppress_function_return_value,
         })
     }
-}
-
-#[tracing::instrument(name = "Warning:", skip_all)]
-fn warning_message(instrument_message: &str) {
-    tracing::Span::current().pb_set_message(instrument_message);
-    tracing::warn!(target: "near_teach_me", "{instrument_message}");
-    std::thread::sleep(std::time::Duration::from_secs(1));
 }
 
 #[tracing::instrument(name = "Trying to sign with the legacy keychain ...", skip_all)]
