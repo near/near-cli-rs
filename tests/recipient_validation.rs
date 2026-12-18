@@ -25,6 +25,22 @@ impl Fixture {
         receiver_exists: bool,
         statuses: impl IntoIterator<Item = u16>,
     ) -> Self {
+        Self::with_scripted_receiver_responses(receiver_exists, statuses, None)
+    }
+
+    fn with_hanging_receiver_lookup(
+        receiver_exists: bool,
+        statuses: impl IntoIterator<Item = u16>,
+        hang_on_lookup: usize,
+    ) -> Self {
+        Self::with_scripted_receiver_responses(receiver_exists, statuses, Some(hang_on_lookup))
+    }
+
+    fn with_scripted_receiver_responses(
+        receiver_exists: bool,
+        statuses: impl IntoIterator<Item = u16>,
+        hang_on_lookup: Option<usize>,
+    ) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -33,6 +49,7 @@ impl Fixture {
         let server_requests = requests.clone();
         let mut receiver_statuses = statuses.into_iter().collect::<VecDeque<_>>();
         let server = std::thread::spawn(move || {
+            let mut receiver_lookups = 0;
             while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 let (mut stream, _) = match listener.accept() {
                     Ok(connection) => connection,
@@ -74,11 +91,21 @@ impl Fixture {
                 let request: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(request["method"], "query", "unexpected RPC: {request}");
                 let params = &request["params"];
+                let is_receiver_lookup = params["request_type"] == "view_account"
+                    && params["account_id"] == "receiver.near";
+                if is_receiver_lookup {
+                    receiver_lookups += 1;
+                }
                 server_requests.lock().unwrap().push(request.clone());
-                if params["request_type"] == "view_account"
-                    && params["account_id"] == "receiver.near"
-                    && let Some(status) = receiver_statuses.pop_front()
-                {
+                if is_receiver_lookup && hang_on_lookup == Some(receiver_lookups) {
+                    drop(reader);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(30));
+                        drop(stream);
+                    });
+                    continue;
+                }
+                if is_receiver_lookup && let Some(status) = receiver_statuses.pop_front() {
                     let reason = match status {
                         429 => "Too Many Requests",
                         503 => "Service Unavailable",
@@ -185,6 +212,18 @@ impl Fixture {
         quiet: bool,
         piped: bool,
     ) -> Output {
+        self.run_with_teach_me(transfer, receiver, offline, quiet, piped, false)
+    }
+
+    fn run_with_teach_me(
+        &self,
+        transfer: &str,
+        receiver: &str,
+        offline: bool,
+        quiet: bool,
+        piped: bool,
+        teach_me: bool,
+    ) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_near"));
         command
             .current_dir(self.home.path())
@@ -199,6 +238,9 @@ impl Fixture {
             .env("NO_COLOR", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if teach_me {
+            command.arg("--teach-me");
+        }
         if offline {
             command.arg("--offline");
         }
@@ -509,6 +551,61 @@ fn non_tty_send_near_bounds_persistent_rate_limit_retries() {
         "transaction reached the signing step after recipient validation failed"
     );
     assert!(fixture.receiver_view_account_requests() <= 6);
+}
+
+#[test]
+fn non_tty_send_near_does_not_duplicate_retry_notice_in_teach_me_mode() {
+    let fixture = Fixture::with_scripted_receiver_statuses(true, [429; 6]);
+    let output = fixture.run_with_teach_me("send-near", "receiver.near", false, false, false, true);
+    let combined_output = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert!(
+        !output.status.success(),
+        "unexpected success: {combined_output}"
+    );
+    assert_eq!(
+        combined_output.matches("(attempt 1)").count(),
+        1,
+        "retry notice appeared more than once: {combined_output}"
+    );
+    assert!(fixture.receiver_view_account_requests() <= 6);
+}
+
+#[test]
+fn non_tty_send_near_bounds_a_hanging_retry() {
+    let fixture = Fixture::with_hanging_receiver_lookup(true, [429], 2);
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "hanging account lookup took {elapsed:?}"
+    );
+    assert!(!output.status.success(), "unexpected success: {stderr}");
+    assert_eq!(fixture.receiver_view_account_requests(), 2);
+    assert!(
+        stderr.contains("did not finish within the 5 s retry budget"),
+        "missing timeout warning: {stderr}"
+    );
+    assert!(
+        stderr.contains(&fixture.proxy),
+        "missing RPC endpoint: {stderr}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout)
+            .contains("Unsigned transaction (serialized as base64):"),
+        "transaction was prepared after recipient validation timed out"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("Transaction hash to sign:"),
+        "transaction reached the signing step after recipient validation timed out"
+    );
 }
 
 #[test]

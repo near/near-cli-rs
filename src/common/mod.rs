@@ -20,6 +20,8 @@ use std::str::FromStr;
 use crate::types::partial_protocol_config::get_partial_protocol_config;
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use color_eyre::owo_colors::OwoColorize;
+use near_jsonrpc_client::errors::JsonRpcError;
+use near_jsonrpc_primitives::types::query::RpcQueryError;
 use near_primitives::action::{GlobalContractDeployMode, GlobalContractIdentifier};
 use near_primitives::{hash::CryptoHash, types::BlockReference, views::AccessKeyPermissionView};
 use prettytable::Table;
@@ -648,15 +650,44 @@ pub async fn get_account_state(
     let started_at = std::time::Instant::now();
     let mut attempts = 0;
     let mut next_delay = ACCOUNT_LOOKUP_INITIAL_RETRY_DELAY;
+    let mut last_error: Option<JsonRpcError<RpcQueryError>> = None;
     loop {
         attempts += 1;
-        let query_view_method_response = view_account(
-            rpc_url.clone(),
-            &network_config.json_rpc_client(),
-            account_id,
-            block_reference.clone(),
-        )
-        .await;
+        let query_view_method_response = match last_error.take() {
+            Some(previous_error) => {
+                let remaining_budget =
+                    ACCOUNT_LOOKUP_RETRY_BUDGET.saturating_sub(started_at.elapsed());
+                match tokio::time::timeout(
+                    remaining_budget,
+                    view_account(
+                        rpc_url.clone(),
+                        &network_config.json_rpc_client(),
+                        account_id,
+                        block_reference.clone(),
+                    ),
+                )
+                .await
+                {
+                    Ok(response) => response,
+                    Err(_) => {
+                        let elapsed = started_at.elapsed().as_secs_f64();
+                        tracing::warn!(
+                            "Giving up on {rpc_url} after {attempts} attempts in {elapsed:.1} s: attempt {attempts} did not finish within the 5 s retry budget. Last error: {previous_error}"
+                        );
+                        return Err(previous_error);
+                    }
+                }
+            }
+            None => {
+                view_account(
+                    rpc_url.clone(),
+                    &network_config.json_rpc_client(),
+                    account_id,
+                    block_reference.clone(),
+                )
+                .await
+            }
+        };
 
         match query_view_method_response {
             Ok(rpc_query_response) => {
@@ -705,9 +736,9 @@ pub async fn get_account_state(
                 );
                 tracing::warn!("{message}");
                 tracing::Span::current().pb_set_message(&message);
-                tracing::info!(target: "near_teach_me", "{message}");
 
                 tokio::time::sleep(next_delay).await;
+                last_error = Some(err);
                 next_delay = (next_delay * 2).min(ACCOUNT_LOOKUP_MAX_RETRY_DELAY);
             }
         }
