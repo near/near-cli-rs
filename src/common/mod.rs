@@ -586,6 +586,49 @@ pub fn ask_if_different_account_id_wanted() -> color_eyre::eyre::Result<bool> {
     Ok(select_choose_input == ConfirmOptions::Yes)
 }
 
+const ACCOUNT_LOOKUP_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+const ACCOUNT_LOOKUP_INITIAL_RETRY_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(250);
+const ACCOUNT_LOOKUP_MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+enum RetryClass {
+    Permanent,
+    Throttled,
+    Transient,
+}
+
+fn classify_query_error(
+    err: &near_jsonrpc_client::errors::JsonRpcError<
+        near_jsonrpc_primitives::types::query::RpcQueryError,
+    >,
+) -> RetryClass {
+    use near_jsonrpc_client::errors::{
+        JsonRpcError, JsonRpcServerError, JsonRpcServerResponseStatusError,
+    };
+
+    match err {
+        JsonRpcError::ServerError(
+            JsonRpcServerError::HandlerError(_) | JsonRpcServerError::RequestValidationError(_),
+        ) => RetryClass::Permanent,
+        JsonRpcError::ServerError(JsonRpcServerError::ResponseStatusError(
+            JsonRpcServerResponseStatusError::TooManyRequests,
+        )) => RetryClass::Throttled,
+        JsonRpcError::ServerError(JsonRpcServerError::ResponseStatusError(
+            JsonRpcServerResponseStatusError::Unauthorized
+            | JsonRpcServerResponseStatusError::BadRequest,
+        )) => RetryClass::Permanent,
+        JsonRpcError::ServerError(JsonRpcServerError::ResponseStatusError(
+            JsonRpcServerResponseStatusError::Unexpected { status },
+        )) if status.is_client_error()
+            && *status != reqwest::StatusCode::REQUEST_TIMEOUT
+            && *status != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+        {
+            RetryClass::Permanent
+        }
+        _ => RetryClass::Transient,
+    }
+}
+
 #[tracing::instrument(name = "Getting account status information for", skip_all)]
 pub async fn get_account_state(
     network_config: &crate::config::NetworkConfig,
@@ -601,57 +644,83 @@ pub async fn get_account_state(
     ));
     tracing::info!(target: "near_teach_me", "Getting account status information for <{account_id}> on network <{}> ...", network_config.network_name);
 
-    let mut retries_left = (0..5).rev();
+    let rpc_url = format!("{}", network_config.rpc_url);
+    let started_at = std::time::Instant::now();
+    let mut attempts = 0;
+    let mut next_delay = ACCOUNT_LOOKUP_INITIAL_RETRY_DELAY;
     loop {
+        attempts += 1;
         let query_view_method_response = view_account(
-            format!("{}", network_config.rpc_url),
+            rpc_url.clone(),
             &network_config.json_rpc_client(),
             account_id,
             block_reference.clone(),
         )
         .await;
 
-        match query_view_method_response {
-            Ok(rpc_query_response) => {
-                if let near_jsonrpc_primitives::types::query::QueryResponseKind::ViewAccount(
+        let query_account_response = match query_view_method_response {
+            Ok(rpc_query_response) => match rpc_query_response.kind {
+                near_jsonrpc_primitives::types::query::QueryResponseKind::ViewAccount(
                     account_view,
-                ) = rpc_query_response.kind
-                {
-                    return Ok(account_view);
-                } else {
-                    return Err(near_jsonrpc_client::errors::JsonRpcError::TransportError(near_jsonrpc_client::errors::RpcTransportError::RecvError(
+                ) => Ok(account_view),
+                _ => Err(near_jsonrpc_client::errors::JsonRpcError::TransportError(
+                    near_jsonrpc_client::errors::RpcTransportError::RecvError(
                         near_jsonrpc_client::errors::JsonRpcTransportRecvError::UnexpectedServerResponse(
-                            Box::new(near_jsonrpc_primitives::message::Message::error(near_jsonrpc_primitives::errors::RpcError::parse_error("Transport error: unexpected server response".to_string())))
+                            Box::new(near_jsonrpc_primitives::message::Message::error(
+                                near_jsonrpc_primitives::errors::RpcError::parse_error(
+                                    "Transport error: unexpected server response".to_string(),
+                                ),
+                            )),
                         ),
-                    )));
-                }
-            }
-            Err(
-                err @ near_jsonrpc_client::errors::JsonRpcError::ServerError(
-                    near_jsonrpc_client::errors::JsonRpcServerError::HandlerError(
-                        near_jsonrpc_primitives::types::query::RpcQueryError::UnknownAccount {
-                            ..
-                        },
                     ),
-                ),
-            ) => {
-                return Err(err);
-            }
-            Err(
-                err @ (near_jsonrpc_client::errors::JsonRpcError::TransportError(_)
-                | near_jsonrpc_client::errors::JsonRpcError::ServerError(_)),
-            ) => {
-                if let Some(retries_left) = retries_left.next() {
-                    sleep_after_error(format!(
-                        "(Previous attempt failed with error: `{}`. Will retry {} more times)",
-                        err.to_string().red(),
-                        retries_left
-                    ))
-                    .await;
-                } else {
-                    return Err(err);
+                )),
+            },
+            Err(err) => Err(err),
+        };
+
+        match query_account_response {
+            Ok(account_view) => return Ok(account_view),
+            Err(err) => match classify_query_error(&err) {
+                RetryClass::Permanent => return Err(err),
+                retry_class => {
+                    let elapsed = started_at.elapsed();
+                    if elapsed + next_delay > ACCOUNT_LOOKUP_RETRY_BUDGET {
+                        tracing::warn!(
+                            "Giving up on {} after {} attempts in {:.1} s: {}",
+                            rpc_url,
+                            attempts,
+                            elapsed.as_secs_f64(),
+                            err
+                        );
+                        return Err(err);
+                    }
+
+                    let retry_reason = match retry_class {
+                        RetryClass::Throttled => format!(
+                            "RPC {rpc_url} rate-limited the account lookup for <{account_id}>"
+                        ),
+                        RetryClass::Transient => format!(
+                            "RPC {rpc_url} returned a transient error: `{err}` while looking up <{account_id}>"
+                        ),
+                        RetryClass::Permanent => unreachable!(),
+                    };
+                    let remaining =
+                        ACCOUNT_LOOKUP_RETRY_BUDGET.saturating_sub(elapsed + next_delay);
+                    let message = format!(
+                        "{retry_reason} (attempt {}). Retrying in {:.1} s, {:.1} s of the {:.0} s retry budget left.",
+                        attempts + 1,
+                        next_delay.as_secs_f64(),
+                        remaining.as_secs_f64(),
+                        ACCOUNT_LOOKUP_RETRY_BUDGET.as_secs_f64()
+                    );
+                    tracing::warn!("{message}");
+                    tracing::Span::current().pb_set_message(&message);
+                    tracing::info!(target: "near_teach_me", "{message}");
+
+                    tokio::time::sleep(next_delay).await;
+                    next_delay = (next_delay * 2).min(ACCOUNT_LOOKUP_MAX_RETRY_DELAY);
                 }
-            }
+            },
         }
     }
 }

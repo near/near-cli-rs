@@ -1,7 +1,8 @@
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use near_cli_rs::config::Config;
 use serde_json::{Value, json};
@@ -17,12 +18,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(receiver_exists: bool) -> Self {
+        Self::with_scripted_receiver_statuses(receiver_exists, [])
+    }
+
+    fn with_scripted_receiver_statuses(
+        receiver_exists: bool,
+        statuses: impl IntoIterator<Item = u16>,
+    ) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let (stop, stopped) = mpsc::channel();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let server_requests = requests.clone();
+        let mut receiver_statuses = statuses.into_iter().collect::<VecDeque<_>>();
         let server = std::thread::spawn(move || {
             while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 let (mut stream, _) = match listener.accept() {
@@ -65,6 +74,23 @@ impl Fixture {
                 let request: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(request["method"], "query", "unexpected RPC: {request}");
                 let params = &request["params"];
+                server_requests.lock().unwrap().push(request.clone());
+                if params["request_type"] == "view_account"
+                    && params["account_id"] == "receiver.near"
+                    && let Some(status) = receiver_statuses.pop_front()
+                {
+                    let reason = match status {
+                        429 => "Too Many Requests",
+                        503 => "Service Unavailable",
+                        _ => panic!("unexpected scripted status: {status}"),
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    continue;
+                }
                 let hash = near_primitives::hash::CryptoHash::default();
                 let mut response = match params["request_type"].as_str().unwrap() {
                     "view_account" if !receiver_exists && params["account_id"] != "ft.near" => {
@@ -97,7 +123,6 @@ impl Fixture {
                 };
                 response["jsonrpc"] = json!("2.0");
                 response["id"] = request["id"].clone();
-                server_requests.lock().unwrap().push(request);
                 let response = response.to_string();
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", response.len(), response).unwrap();
             }
@@ -138,6 +163,18 @@ impl Fixture {
             stop,
             server: Some(server),
         }
+    }
+
+    fn receiver_view_account_requests(&self) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                request["params"]["request_type"] == "view_account"
+                    && request["params"]["account_id"] == "receiver.near"
+            })
+            .count()
     }
 
     fn run(
@@ -379,6 +416,31 @@ fn non_tty_valid_recipients_still_prepare_each_transfer() {
     );
 }
 
+fn assert_prepared_unsigned_send_near(output: &Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let encoded = stdout
+        .split("Unsigned transaction (serialized as base64):\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap();
+    let transaction = encoded
+        .parse::<near_cli_rs::types::transaction::TransactionAsBase64>()
+        .unwrap()
+        .inner;
+    assert_eq!(transaction.signer_id.as_str(), "sender.near");
+    assert_eq!(transaction.receiver_id.as_str(), "receiver.near");
+    match transaction.actions.as_slice() {
+        [near_primitives::transaction::Action::Transfer(action)] => {
+            assert_eq!(action.deposit, near_token::NearToken::from_near(1));
+        }
+        actions => panic!("unexpected send-near actions: {actions:?}"),
+    }
+}
+
 #[test]
 fn explicit_quiet_mode_preserves_existing_validation_opt_out() {
     let fixture = Fixture::new(false);
@@ -395,4 +457,71 @@ fn explicit_quiet_mode_preserves_existing_validation_opt_out() {
         );
     }
     assert!(fixture.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn non_tty_send_near_recovers_after_one_rate_limit() {
+    let fixture = Fixture::with_scripted_receiver_statuses(true, [429]);
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "one rate-limit retry took {elapsed:?}"
+    );
+    assert_prepared_unsigned_send_near(&output);
+    assert_eq!(fixture.receiver_view_account_requests(), 2);
+}
+
+#[test]
+fn non_tty_send_near_bounds_persistent_rate_limit_retries() {
+    let fixture = Fixture::with_scripted_receiver_statuses(true, [429; 6]);
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "persistent rate-limit retries took {elapsed:?}"
+    );
+    assert!(!output.status.success(), "unexpected success: {stderr}");
+    assert!(
+        stderr.contains("rate-limited"),
+        "missing rate limit: {stderr}"
+    );
+    assert!(
+        stderr.contains(&fixture.proxy),
+        "missing RPC endpoint: {stderr}"
+    );
+    assert!(
+        stderr.contains("after 5 attempts"),
+        "missing attempt count: {stderr}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout)
+            .contains("Unsigned transaction (serialized as base64):"),
+        "transaction was prepared after recipient validation failed"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("Transaction hash to sign:"),
+        "transaction reached the signing step after recipient validation failed"
+    );
+    assert!(fixture.receiver_view_account_requests() <= 6);
+}
+
+#[test]
+fn non_tty_send_near_recovers_after_one_unavailable_response() {
+    let fixture = Fixture::with_scripted_receiver_statuses(true, [503]);
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "one unavailable-response retry took {elapsed:?}"
+    );
+    assert_prepared_unsigned_send_near(&output);
+    assert_eq!(fixture.receiver_view_account_requests(), 2);
 }
