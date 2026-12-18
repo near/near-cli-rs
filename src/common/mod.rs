@@ -653,40 +653,30 @@ pub async fn get_account_state(
     let mut last_error: Option<JsonRpcError<RpcQueryError>> = None;
     loop {
         attempts += 1;
+        let json_rpc_client = network_config.json_rpc_client();
+        let request = view_account(
+            rpc_url.clone(),
+            &json_rpc_client,
+            account_id,
+            block_reference.clone(),
+        );
         let query_view_method_response = match last_error.take() {
             Some(previous_error) => {
                 let remaining_budget =
                     ACCOUNT_LOOKUP_RETRY_BUDGET.saturating_sub(started_at.elapsed());
-                match tokio::time::timeout(
-                    remaining_budget,
-                    view_account(
-                        rpc_url.clone(),
-                        &network_config.json_rpc_client(),
-                        account_id,
-                        block_reference.clone(),
-                    ),
-                )
-                .await
-                {
+                match tokio::time::timeout(remaining_budget, request).await {
                     Ok(response) => response,
                     Err(_) => {
                         let elapsed = started_at.elapsed().as_secs_f64();
                         tracing::warn!(
-                            "Giving up on {rpc_url} after {attempts} attempts in {elapsed:.1} s: attempt {attempts} did not finish within the 5 s retry budget. Last error: {previous_error}"
+                            "Giving up on {rpc_url} after {attempts} attempts in {elapsed:.1} s: attempt {attempts} did not finish within the {:.0} s retry budget. Last error: {previous_error}",
+                            ACCOUNT_LOOKUP_RETRY_BUDGET.as_secs_f64()
                         );
                         return Err(previous_error);
                     }
                 }
             }
-            None => {
-                view_account(
-                    rpc_url.clone(),
-                    &network_config.json_rpc_client(),
-                    account_id,
-                    block_reference.clone(),
-                )
-                .await
-            }
+            None => request.await,
         };
 
         match query_view_method_response {
