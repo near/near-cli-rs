@@ -49,9 +49,6 @@ pub async fn prepare_tests_with_accounts(
     let credentials_dir = temp_dir.path().join("credentials");
     std::fs::create_dir_all(&credentials_dir)?;
 
-    // Pre-create ft_contracts.json to avoid blocking HTTP calls to nearblocks API at startup
-    std::fs::write(credentials_dir.join("ft_contracts.json"), "[]")?;
-
     // Format the RPC URL properly
     let rpc_url = format!("{}/", sandbox.rpc_addr);
 
