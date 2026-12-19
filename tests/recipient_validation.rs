@@ -7,6 +7,11 @@ use std::time::{Duration, Instant};
 use near_cli_rs::config::Config;
 use serde_json::{Value, json};
 
+enum ScriptedReceiverResponse {
+    HttpStatus(u16),
+    NoSyncedBlocks,
+}
+
 // Only local read-only RPC queries are accepted; no keys or transactions are submitted.
 struct Fixture {
     home: tempfile::TempDir,
@@ -25,7 +30,13 @@ impl Fixture {
         receiver_exists: bool,
         statuses: impl IntoIterator<Item = u16>,
     ) -> Self {
-        Self::with_scripted_receiver_responses(receiver_exists, statuses, None)
+        Self::with_scripted_receiver_responses(
+            receiver_exists,
+            statuses
+                .into_iter()
+                .map(ScriptedReceiverResponse::HttpStatus),
+            None,
+        )
     }
 
     fn with_hanging_receiver_lookup(
@@ -33,12 +44,18 @@ impl Fixture {
         statuses: impl IntoIterator<Item = u16>,
         hang_on_lookup: usize,
     ) -> Self {
-        Self::with_scripted_receiver_responses(receiver_exists, statuses, Some(hang_on_lookup))
+        Self::with_scripted_receiver_responses(
+            receiver_exists,
+            statuses
+                .into_iter()
+                .map(ScriptedReceiverResponse::HttpStatus),
+            Some(hang_on_lookup),
+        )
     }
 
     fn with_scripted_receiver_responses(
         receiver_exists: bool,
-        statuses: impl IntoIterator<Item = u16>,
+        responses: impl IntoIterator<Item = ScriptedReceiverResponse>,
         hang_on_lookup: Option<usize>,
     ) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -47,7 +64,7 @@ impl Fixture {
         let (stop, stopped) = mpsc::channel();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let server_requests = requests.clone();
-        let mut receiver_statuses = statuses.into_iter().collect::<VecDeque<_>>();
+        let mut receiver_responses = responses.into_iter().collect::<VecDeque<_>>();
         let server = std::thread::spawn(move || {
             let mut receiver_lookups = 0;
             while matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty)) {
@@ -105,18 +122,41 @@ impl Fixture {
                     });
                     continue;
                 }
-                if is_receiver_lookup && let Some(status) = receiver_statuses.pop_front() {
-                    let reason = match status {
-                        429 => "Too Many Requests",
-                        503 => "Service Unavailable",
-                        _ => panic!("unexpected scripted status: {status}"),
-                    };
-                    write!(
-                        stream,
-                        "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    )
-                    .unwrap();
-                    continue;
+                if is_receiver_lookup && let Some(scripted) = receiver_responses.pop_front() {
+                    match scripted {
+                        ScriptedReceiverResponse::HttpStatus(status) => {
+                            let reason = match status {
+                                429 => "Too Many Requests",
+                                503 => "Service Unavailable",
+                                _ => panic!("unexpected scripted status: {status}"),
+                            };
+                            write!(
+                                stream,
+                                "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            .unwrap();
+                            continue;
+                        }
+                        ScriptedReceiverResponse::NoSyncedBlocks => {
+                            let mut response = json!({"error": {
+                                "code": -32000, "message": "Server error",
+                                "data": "There are no fully synchronized blocks on the node yet",
+                                "name": "HANDLER_ERROR",
+                                "cause": {"name": "NO_SYNCED_BLOCKS"}
+                            }});
+                            response["jsonrpc"] = json!("2.0");
+                            response["id"] = request["id"].clone();
+                            let response = response.to_string();
+                            write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                response.len(),
+                                response
+                            )
+                            .unwrap();
+                            continue;
+                        }
+                    }
                 }
                 let hash = near_primitives::hash::CryptoHash::default();
                 let mut response = match params["request_type"].as_str().unwrap() {
@@ -609,6 +649,39 @@ fn non_tty_send_near_bounds_a_hanging_retry() {
 }
 
 #[test]
+fn non_tty_send_near_bounds_a_hanging_initial_lookup() {
+    let fixture = Fixture::with_hanging_receiver_lookup(true, [], 1);
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        elapsed < Duration::from_secs(7),
+        "hanging initial account lookup took {elapsed:?}"
+    );
+    assert!(!output.status.success(), "unexpected success: {stderr}");
+    assert_eq!(fixture.receiver_view_account_requests(), 1);
+    assert!(
+        stderr.contains("did not finish within the 5 s retry budget"),
+        "missing timeout warning: {stderr}"
+    );
+    assert!(
+        stderr.contains(&fixture.proxy),
+        "missing RPC endpoint: {stderr}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout)
+            .contains("Unsigned transaction (serialized as base64):"),
+        "transaction was prepared after recipient validation timed out"
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).contains("Transaction hash to sign:"),
+        "transaction reached the signing step after recipient validation timed out"
+    );
+}
+
+#[test]
 fn non_tty_send_near_recovers_after_one_unavailable_response() {
     let fixture = Fixture::with_scripted_receiver_statuses(true, [503]);
     let start = Instant::now();
@@ -618,6 +691,25 @@ fn non_tty_send_near_recovers_after_one_unavailable_response() {
     assert!(
         elapsed < Duration::from_secs(2),
         "one unavailable-response retry took {elapsed:?}"
+    );
+    assert_prepared_unsigned_send_near(&output);
+    assert_eq!(fixture.receiver_view_account_requests(), 2);
+}
+
+#[test]
+fn non_tty_send_near_recovers_after_no_synced_blocks() {
+    let fixture = Fixture::with_scripted_receiver_responses(
+        true,
+        [ScriptedReceiverResponse::NoSyncedBlocks],
+        None,
+    );
+    let start = Instant::now();
+    let output = fixture.run("send-near", "receiver.near", false, false, false);
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "one NoSyncedBlocks retry took {elapsed:?}"
     );
     assert_prepared_unsigned_send_near(&output);
     assert_eq!(fixture.receiver_view_account_requests(), 2);

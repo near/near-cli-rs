@@ -609,6 +609,9 @@ fn classify_query_error(
     };
 
     match err {
+        JsonRpcError::ServerError(JsonRpcServerError::HandlerError(
+            near_jsonrpc_primitives::types::query::RpcQueryError::NoSyncedBlocks,
+        )) => RetryClass::Transient,
         JsonRpcError::ServerError(
             JsonRpcServerError::HandlerError(_) | JsonRpcServerError::RequestValidationError(_),
         ) => RetryClass::Permanent,
@@ -660,23 +663,33 @@ pub async fn get_account_state(
             account_id,
             block_reference.clone(),
         );
-        let query_view_method_response = match last_error.take() {
-            Some(previous_error) => {
-                let remaining_budget =
-                    ACCOUNT_LOOKUP_RETRY_BUDGET.saturating_sub(started_at.elapsed());
-                match tokio::time::timeout(remaining_budget, request).await {
-                    Ok(response) => response,
-                    Err(_) => {
-                        let elapsed = started_at.elapsed().as_secs_f64();
+        let remaining_budget = ACCOUNT_LOOKUP_RETRY_BUDGET.saturating_sub(started_at.elapsed());
+        let query_view_method_response = match tokio::time::timeout(remaining_budget, request).await
+        {
+            Ok(response) => response,
+            Err(_) => {
+                let elapsed = started_at.elapsed().as_secs_f64();
+                match last_error.take() {
+                    Some(previous_error) => {
                         tracing::warn!(
                             "Giving up on {rpc_url} after {attempts} attempts in {elapsed:.1} s: attempt {attempts} did not finish within the {:.0} s retry budget. Last error: {previous_error}",
                             ACCOUNT_LOOKUP_RETRY_BUDGET.as_secs_f64()
                         );
                         return Err(previous_error);
                     }
+                    None => {
+                        tracing::warn!(
+                            "Giving up on {rpc_url} after {attempts} attempt in {elapsed:.1} s: attempt {attempts} did not finish within the {:.0} s retry budget.",
+                            ACCOUNT_LOOKUP_RETRY_BUDGET.as_secs_f64()
+                        );
+                        return Err(near_jsonrpc_client::errors::JsonRpcError::ServerError(
+                                near_jsonrpc_client::errors::JsonRpcServerError::ResponseStatusError(
+                                    near_jsonrpc_client::errors::JsonRpcServerResponseStatusError::TimeoutError,
+                                ),
+                            ));
+                    }
                 }
             }
-            None => request.await,
         };
 
         match query_view_method_response {
