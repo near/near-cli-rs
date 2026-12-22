@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 // Only local read-only RPC queries are accepted; no keys or transactions are submitted.
 struct Fixture {
     home: tempfile::TempDir,
+    proxy: String,
     requests: Arc<Mutex<Vec<Value>>>,
     stop: mpsc::Sender<()>,
     server: Option<std::thread::JoinHandle<()>>,
@@ -37,6 +38,15 @@ impl Fixture {
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
                 let mut reader = BufReader::new(&mut stream);
+                // Reject HTTPS tunnels locally, including the optional update check.
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                if request_line.starts_with("CONNECT ") {
+                    if !request_line.starts_with("CONNECT api.github.com:443 ") {
+                        server_requests.lock().unwrap().push(json!(request_line));
+                    }
+                    continue;
+                }
                 let mut length = 0;
                 loop {
                     let mut line = String::new();
@@ -123,6 +133,7 @@ impl Fixture {
         .unwrap();
         Self {
             home,
+            proxy: format!("http://{address}"),
             requests,
             stop,
             server: Some(server),
@@ -143,6 +154,11 @@ impl Fixture {
             .env("HOME", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path())
             .env("APPDATA", self.home.path())
+            .env("TMPDIR", self.home.path())
+            .env("HTTPS_PROXY", &self.proxy)
+            .env("https_proxy", &self.proxy)
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1")
             .env("NO_COLOR", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -281,6 +297,25 @@ fn non_tty_missing_recipients_fail_before_signing_for_every_transfer() {
                 "transfer construction continued after failed recipient validation"
             );
         }
+    }
+}
+
+#[test]
+fn send_near_does_not_fetch_ft_suggestions() {
+    let fixture = Fixture::new(true);
+    let history = fixture.home.path().join("credentials/ft_contracts.json");
+    for contents in [None, Some("[]"), Some("invalid")] {
+        match contents {
+            None => std::fs::remove_file(&history).unwrap(),
+            Some(text) => std::fs::write(&history, text).unwrap(),
+        }
+        let output = fixture.run("send-near", "receiver.near", false, false, false);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(std::fs::read_to_string(&history).ok().as_deref(), contents);
+        let mut requests = fixture.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1, "unexpected requests: {requests:?}");
+        assert_eq!(requests[0]["params"]["request_type"], "view_account");
+        requests.clear();
     }
 }
 

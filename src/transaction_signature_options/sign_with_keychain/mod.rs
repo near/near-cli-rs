@@ -1,6 +1,5 @@
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use inquire::CustomType;
-use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::common::JsonRpcClientExt;
 use crate::common::RpcQueryResponseExt;
@@ -130,7 +129,7 @@ impl SignKeychainContext {
                         Some(password) => password,
                         None => {
                             // no access keys found, try the legacy keychain
-                            warning_message(
+                            tracing::warn!(
                                 "no access keys found in keychain, trying legacy keychain",
                             );
                             return from_legacy_keychain(previous_context, scope);
@@ -157,13 +156,13 @@ impl SignKeychainContext {
                         {
                             password
                         } else {
-                            warning_message(
+                            tracing::warn!(
                                 "no access keys found in keychain, trying legacy keychain",
                             );
                             return from_legacy_keychain(previous_context, scope);
                         }
                     } else {
-                        warning_message(
+                        tracing::warn!(
                             "account is not initialized yet; trying legacy keychain (or pass --signer-public-key)",
                         );
                         return from_legacy_keychain(previous_context, scope);
@@ -198,13 +197,6 @@ impl SignKeychainContext {
             )?,
         ))
     }
-}
-
-#[tracing::instrument(name = "Warning:", skip_all)]
-fn warning_message(instrument_message: &str) {
-    tracing::Span::current().pb_set_message(instrument_message);
-    tracing::warn!(target: "near_teach_me", "{instrument_message}");
-    std::thread::sleep(std::time::Duration::from_secs(1));
 }
 
 #[tracing::instrument(name = "Trying to sign with the legacy keychain ...", skip_all)]

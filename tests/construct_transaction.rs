@@ -115,7 +115,7 @@ async fn test_construct_transaction_state_init() -> Result<(), Box<dyn std::erro
         "transaction",
         "construct-transaction",
         "test.near",
-        "state-init",
+        "deterministic-state-init",
         "use-global-hash",
         hash,
         "data-from-json",
@@ -134,16 +134,36 @@ async fn test_construct_transaction_state_init() -> Result<(), Box<dyn std::erro
         .output()?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "Command failed. stderr: {stderr}");
     assert!(
-        output.status.success(),
-        "Command failed. stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+        stderr.contains("is deprecated")
+            && stderr.contains("near transaction construct-transaction <sender> state-init"),
+        "expected deprecation notice on stderr, got: {stderr}"
     );
 
     insta::assert_snapshot!(
         "construct_transaction_state_init",
         normalize_output(&stdout)
     );
+
+    let quiet_output = Command::new("target/debug/near")
+        .env("XDG_CONFIG_HOME", &ctx.config_home)
+        .env("HOME", &ctx.config_home)
+        .env("APPDATA", &ctx.config_home)
+        .arg("--quiet")
+        .args(&args)
+        .output()?;
+    let quiet_stderr = String::from_utf8_lossy(&quiet_output.stderr);
+    assert!(
+        quiet_output.status.success(),
+        "Quiet command failed. stderr: {quiet_stderr}"
+    );
+    assert!(
+        !quiet_stderr.contains("deprecated"),
+        "--quiet should suppress deprecation notice, got: {quiet_stderr}"
+    );
+    assert_eq!(String::from_utf8_lossy(&quiet_output.stdout), stdout);
 
     Ok(())
 }

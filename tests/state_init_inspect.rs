@@ -56,7 +56,7 @@ fn test_inspect_state_init_borsh_roundtrip() {
     let output1 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -79,7 +79,7 @@ fn test_inspect_state_init_borsh_roundtrip() {
     let output2 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-borsh-base64",
             &borsh_b64,
             "inspect",
@@ -111,7 +111,7 @@ fn test_inspect_state_init_from_json_roundtrip() {
     let output1 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -130,7 +130,7 @@ fn test_inspect_state_init_from_json_roundtrip() {
     let output2 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-json",
             &json,
             "inspect",
@@ -157,7 +157,7 @@ fn test_inspect_state_init_from_json_file_roundtrip() {
     let output1 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -182,7 +182,7 @@ fn test_inspect_state_init_from_json_file_roundtrip() {
     let output2 = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-json-file",
             json_file.to_str().unwrap(),
             "inspect",
@@ -214,7 +214,7 @@ fn test_inspect_state_init_json_and_borsh_paths_consistent() {
     let output_a = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -236,7 +236,7 @@ fn test_inspect_state_init_json_and_borsh_paths_consistent() {
     let borsh_output = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -254,7 +254,7 @@ fn test_inspect_state_init_json_and_borsh_paths_consistent() {
     let output_b = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-borsh-base64",
             &borsh_b64,
             "inspect",
@@ -274,7 +274,7 @@ fn test_inspect_state_init_json_and_borsh_paths_consistent() {
     let output_c = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-json",
             &json_a,
             "inspect",
@@ -311,7 +311,7 @@ fn test_inspect_state_init_json_consistent_across_input_paths() {
     let output_a = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -333,7 +333,7 @@ fn test_inspect_state_init_json_consistent_across_input_paths() {
     let borsh_output = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "use-global-hash",
             ZERO_HASH,
             "data-from-json",
@@ -351,7 +351,7 @@ fn test_inspect_state_init_json_consistent_across_input_paths() {
     let output_b = near_cmd(&config_home)
         .args([
             "contract",
-            "state-init",
+            "deterministic-state-init",
             "from-borsh-base64",
             &borsh_b64,
             "inspect",
@@ -368,4 +368,80 @@ fn test_inspect_state_init_json_consistent_across_input_paths() {
     let json_b = String::from_utf8_lossy(&output_b.stdout).to_string();
 
     assert_eq!(json_a, json_b, "JSON output differs between input paths");
+}
+
+#[test]
+fn test_deterministic_state_init_deprecation_notice_respects_verbosity() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let config_home = setup_config(temp_dir.path());
+
+    let base_args = [
+        "contract",
+        "deterministic-state-init",
+        "use-global-hash",
+        ZERO_HASH,
+        "data-from-json",
+        r#"{"AAEC": "AwQF"}"#,
+        "inspect",
+        "account-id",
+    ];
+
+    let default_out = near_cmd(&config_home).args(base_args).output().unwrap();
+    assert!(
+        default_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&default_out.stderr)
+    );
+    let default_stdout = String::from_utf8_lossy(&default_out.stdout)
+        .trim()
+        .to_string();
+    let default_stderr = String::from_utf8_lossy(&default_out.stderr);
+    assert!(default_stdout.starts_with("0s"), "stdout: {default_stdout}");
+    assert!(
+        default_stderr.contains("is deprecated")
+            && default_stderr.contains("near contract state-init"),
+        "expected deprecation warning on stderr, got: {default_stderr}"
+    );
+
+    let teach_me_out = near_cmd(&config_home)
+        .arg("--teach-me")
+        .args(base_args)
+        .output()
+        .unwrap();
+    assert!(
+        teach_me_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&teach_me_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&teach_me_out.stdout).trim(),
+        default_stdout,
+        "--teach-me must not pollute stdout with the deprecation notice"
+    );
+    let teach_me_stderr = String::from_utf8_lossy(&teach_me_out.stderr);
+    assert!(
+        teach_me_stderr.contains("is deprecated")
+            && teach_me_stderr.contains("near contract state-init"),
+        "expected deprecation warning on stderr in --teach-me mode, got: {teach_me_stderr}"
+    );
+
+    let quiet_out = near_cmd(&config_home)
+        .arg("--quiet")
+        .args(base_args)
+        .output()
+        .unwrap();
+    assert!(
+        quiet_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&quiet_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&quiet_out.stdout).trim(),
+        default_stdout
+    );
+    let quiet_stderr = String::from_utf8_lossy(&quiet_out.stderr);
+    assert!(
+        !quiet_stderr.contains("deprecated"),
+        "--quiet should suppress deprecation warning, got: {quiet_stderr}"
+    );
 }
