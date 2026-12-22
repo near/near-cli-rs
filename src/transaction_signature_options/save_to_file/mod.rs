@@ -23,6 +23,14 @@ impl SaveToFileContext {
         previous_context: super::SubmitContext,
         scope: &<SaveToFile as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
+        if let Some(pending) = previous_context.pending_universal_bootstrap {
+            color_eyre::eyre::bail!(
+                "Universal account <{}> is not initialized yet, and a self-signed UniversalStateInit can only be combined into one transaction when signer_id equals receiver_id (and not for delegate actions). Re-run with `send` to initialize it automatically before sending, or initialize <{}> first.",
+                pending.account_id,
+                pending.account_id
+            );
+        }
+
         let file_path: std::path::PathBuf = scope.file_path.clone().into();
 
         let storage_message = (previous_context.on_before_sending_transaction_callback)(

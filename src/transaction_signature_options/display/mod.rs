@@ -11,6 +11,14 @@ impl DisplayContext {
         previous_context: super::SubmitContext,
         _scope: &<Display as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
+        if let Some(pending) = previous_context.pending_universal_bootstrap {
+            color_eyre::eyre::bail!(
+                "Universal account <{}> is not initialized yet, and a self-signed UniversalStateInit can only be combined into one transaction when signer_id equals receiver_id (and not for delegate actions). Re-run with `send` to initialize it automatically before sending, or initialize <{}> first.",
+                pending.account_id,
+                pending.account_id
+            );
+        }
+
         let storage_message = (previous_context.on_before_sending_transaction_callback)(
             &previous_context.signed_transaction_or_signed_delegate_action,
             &previous_context.network_config,
