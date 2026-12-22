@@ -5,6 +5,10 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use near_cli_rs::commands::account::create_account::create_implicit_account::initialize_with_sponsor::{
+    MAINNET_ACCOUNT_SPONSOR_ID, SPONSOR_CREATE_UNIVERSAL_ACCOUNT_GAS_TERAGAS,
+    SPONSOR_CREATE_UNIVERSAL_ACCOUNT_METHOD, build_sponsor_create_universal_account_transaction,
+};
 use near_cli_rs::commands::transaction::send_signed_transaction::FileSignedTransaction;
 use near_cli_rs::common::{
     KeyPairProperties, SignatureScheme, derive_key_only_universal_account_id,
@@ -207,6 +211,34 @@ fn autogenerate_ml_dsa_65_uses_24_word_mnemonic_and_roundtrips() {
 }
 
 #[test]
+fn sponsor_create_universal_account_transaction_matches_contract_schema() {
+    let mldsa_pk = near_crypto::ml_dsa_65_from_seed(&[3u8; 32])
+        .unwrap()
+        .public_key();
+    let sponsor_id: near_primitives::types::AccountId = MAINNET_ACCOUNT_SPONSOR_ID.parse().unwrap();
+    let tx =
+        build_sponsor_create_universal_account_transaction(sponsor_id.clone(), &mldsa_pk).unwrap();
+
+    assert_eq!(tx.signer_id, sponsor_id);
+    assert_eq!(tx.receiver_id, sponsor_id);
+    assert_eq!(tx.actions.len(), 1);
+    let near_primitives::transaction::Action::FunctionCall(call) = &tx.actions[0] else {
+        panic!("expected FunctionCall action");
+    };
+    assert_eq!(call.method_name, SPONSOR_CREATE_UNIVERSAL_ACCOUNT_METHOD);
+    assert_eq!(
+        call.gas,
+        near_primitives::gas::Gas::from_teragas(SPONSOR_CREATE_UNIVERSAL_ACCOUNT_GAS_TERAGAS)
+    );
+    assert_eq!(call.deposit, near_token::NearToken::from_yoctonear(0));
+    let parsed_args: Value = serde_json::from_slice(&call.args).unwrap();
+    assert_eq!(
+        parsed_args,
+        json!({ "state_init": "AAAAAAAAAQAAAANV2F82wSai4EnOV/ZXDEx+CKDwR3oMma4T5zqFkESDjQ==" })
+    );
+}
+
+#[test]
 fn cli_fund_later_auto_generation_defaults_to_ed25519_and_supports_ml_dsa_65() {
     let home = setup_isolated_cli(None);
     let ed_dir = home.path().join("ed-out");
@@ -346,6 +378,176 @@ fn cli_fund_later_auto_generation_defaults_to_ed25519_and_supports_ml_dsa_65() {
     assert!(quiet_out.stdout.is_empty());
     assert!(quiet_out.stderr.is_empty());
     assert_eq!(std::fs::read_dir(&quiet_dir).unwrap().count(), 1);
+}
+
+#[test]
+fn cli_initialize_with_sponsor_builds_mainnet_and_custom_sponsor_tx() {
+    let home = setup_isolated_cli(None);
+    let keys_dir = home.path().join("keys");
+    let create_out = near_cmd(home.path())
+        .args([
+            "account",
+            "create-account",
+            "fund-later",
+            "use-seed-phrase",
+            NEP649_MNEMONIC,
+            "--seed-phrase-hd-path",
+            "m/44'/397'/0'",
+            "--signature-scheme",
+            "ml-dsa-65",
+            "save-to-folder",
+        ])
+        .arg(&keys_dir)
+        .output()
+        .unwrap();
+    assert!(create_out.status.success());
+    let key_file = std::fs::read_dir(&keys_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let props: KeyPairProperties =
+        serde_json::from_slice(&std::fs::read(&key_file).unwrap()).unwrap();
+    let expected_raw = key_only_universal_state_init(
+        &props
+            .public_key_str
+            .parse::<near_crypto::PublicKey>()
+            .unwrap(),
+    );
+
+    let sponsor_sk = near_crypto::SecretKey::from_random(near_crypto::KeyType::ED25519);
+    let tx_path = home.path().join("sponsor-tx.json");
+    let sponsor_out = near_cmd(home.path())
+        .args([
+            "--offline",
+            "account",
+            "create-account",
+            "fund-later",
+            "initialize-with-sponsor",
+            "use-access-key-file",
+        ])
+        .arg(&key_file)
+        .args([
+            "network-config",
+            "mainnet",
+            "sign-with-plaintext-private-key",
+            &sponsor_sk.to_string(),
+            "--nonce",
+            "7",
+            "--block-hash",
+            "11111111111111111111111111111111",
+            "--block-height",
+            "1",
+            "save-to-file",
+        ])
+        .arg(&tx_path)
+        .output()
+        .unwrap();
+    assert!(
+        sponsor_out.status.success(),
+        "mainnet initialize-with-sponsor failed: {}",
+        String::from_utf8_lossy(&sponsor_out.stderr)
+    );
+    let signed: FileSignedTransaction =
+        serde_json::from_slice(&std::fs::read(&tx_path).unwrap()).unwrap();
+    let tx = signed.signed_transaction.transaction;
+    assert_eq!(tx.signer_id().as_str(), MAINNET_ACCOUNT_SPONSOR_ID);
+    assert_eq!(tx.receiver_id().as_str(), MAINNET_ACCOUNT_SPONSOR_ID);
+    assert_eq!(tx.nonce().nonce(), 7);
+    let near_primitives::transaction::Action::FunctionCall(call) = &tx.actions()[0] else {
+        panic!("expected FunctionCall");
+    };
+    assert_eq!(call.method_name, SPONSOR_CREATE_UNIVERSAL_ACCOUNT_METHOD);
+    assert_eq!(call.deposit, near_token::NearToken::from_yoctonear(0));
+    let args: Value = serde_json::from_slice(&call.args).unwrap();
+    assert_eq!(args, json!({ "state_init": expected_raw }));
+    assert!(
+        signed
+            .signed_transaction
+            .signature
+            .verify(tx.get_hash_and_size().0.as_ref(), &sponsor_sk.public_key())
+    );
+
+    // Explicit --sponsor-account-id works on non-mainnet networks with use-public-key.
+    let custom_tx_path = home.path().join("custom-sponsor-tx.json");
+    let custom_sponsor = near_cmd(home.path())
+        .args([
+            "--offline",
+            "account",
+            "create-account",
+            "fund-later",
+            "initialize-with-sponsor",
+            "use-public-key",
+            &props.public_key_str,
+            "--sponsor-account-id",
+            "sponsor.testnet",
+            "network-config",
+            "testnet",
+            "sign-with-plaintext-private-key",
+            &sponsor_sk.to_string(),
+            "--nonce",
+            "9",
+            "--block-hash",
+            "11111111111111111111111111111111",
+            "--block-height",
+            "1",
+            "save-to-file",
+        ])
+        .arg(&custom_tx_path)
+        .output()
+        .unwrap();
+    assert!(
+        custom_sponsor.status.success(),
+        "custom sponsor failed: {}",
+        String::from_utf8_lossy(&custom_sponsor.stderr)
+    );
+    let custom_signed: FileSignedTransaction =
+        serde_json::from_slice(&std::fs::read(&custom_tx_path).unwrap()).unwrap();
+    assert_eq!(
+        custom_signed
+            .signed_transaction
+            .transaction
+            .signer_id()
+            .as_str(),
+        "sponsor.testnet"
+    );
+    assert_eq!(
+        custom_signed
+            .signed_transaction
+            .transaction
+            .receiver_id()
+            .as_str(),
+        "sponsor.testnet"
+    );
+
+    // Non-mainnet without --sponsor-account-id reports a clear configuration error.
+    let missing_sponsor = near_cmd(home.path())
+        .args([
+            "--offline",
+            "account",
+            "create-account",
+            "fund-later",
+            "initialize-with-sponsor",
+            "use-public-key",
+            &props.public_key_str,
+            "network-config",
+            "testnet",
+            "sign-with-plaintext-private-key",
+            &sponsor_sk.to_string(),
+            "--nonce",
+            "1",
+            "--block-hash",
+            "11111111111111111111111111111111",
+            "--block-height",
+            "1",
+            "display",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing_sponsor.status.success());
+    let stderr = String::from_utf8_lossy(&missing_sponsor.stderr);
+    assert!(stderr.contains("--sponsor-account-id"), "{stderr}");
 }
 
 enum MockAccountMode {
@@ -602,7 +804,7 @@ fn mock_rpc_uninitialized_0u_prepends_state_init_for_self_addressed_and_rejects_
 }
 
 #[test]
-fn mock_rpc_zero_balance_0u_reports_funding_hint() {
+fn mock_rpc_zero_balance_0u_reports_funding_and_sponsor_options() {
     let mock = MockRpc::start(MockAccountMode::UnknownAccount);
     let home = setup_isolated_cli(Some(&mock.url));
     let props = get_key_pair_properties_from_seed_phrase_for_scheme(
@@ -636,4 +838,5 @@ fn mock_rpc_zero_balance_0u_reports_funding_hint() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("zero balance"), "{stderr}");
+    assert!(stderr.contains("initialize-with-sponsor"), "{stderr}");
 }

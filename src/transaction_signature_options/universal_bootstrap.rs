@@ -150,7 +150,7 @@ fn resolve_online_sign_plan(
                     == *signer_id =>
         {
             color_eyre::eyre::bail!(
-                "Universal account <{signer_id}> does not exist on network <{}> yet (zero balance). Fund <{signer_id}> with NEAR first so `UniversalStateInit` can be attached automatically on the first transaction.",
+                "Universal account <{signer_id}> does not exist on network <{}> yet (zero balance). Fund <{signer_id}> with NEAR first so `UniversalStateInit` can be attached automatically on the first transaction, or initialize it with zero balance via near-account-sponsor (`near account create-account fund-later initialize-with-sponsor`).",
                 network_config.network_name
             );
         }
