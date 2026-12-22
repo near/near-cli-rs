@@ -760,6 +760,7 @@ pub fn dao_sign_with_mpc_after_send_flow(
             crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction
             ),
+        pending_universal_bootstrap: None,
         on_before_sending_transaction_callback,
         on_after_sending_transaction_callback,
         on_sending_delegate_action_callback: None,

@@ -309,6 +309,7 @@ fn sign_transaction_with_usb(
             network_config: previous_context.network_config.clone(),
             global_context: previous_context.global_context.clone(),
             signed_transaction_or_signed_delegate_action: signed_delegate_action.into(),
+            pending_universal_bootstrap: None,
             on_before_sending_transaction_callback: previous_context
                 .on_before_sending_transaction_callback
                 .clone(),
@@ -365,6 +366,7 @@ fn sign_transaction_with_usb(
         network_config: previous_context.network_config.clone(),
         global_context: previous_context.global_context.clone(),
         signed_transaction_or_signed_delegate_action: signed_transaction.into(),
+        pending_universal_bootstrap: None,
         on_before_sending_transaction_callback: previous_context
             .on_before_sending_transaction_callback
             .clone(),
@@ -577,6 +579,7 @@ fn sign_transaction_with_ble(
             network_config: previous_context.network_config.clone(),
             global_context: previous_context.global_context.clone(),
             signed_transaction_or_signed_delegate_action: signed_delegate_action.into(),
+            pending_universal_bootstrap: None,
             on_before_sending_transaction_callback: previous_context
                 .on_before_sending_transaction_callback
                 .clone(),
@@ -633,6 +636,7 @@ fn sign_transaction_with_ble(
         network_config: previous_context.network_config.clone(),
         global_context: previous_context.global_context.clone(),
         signed_transaction_or_signed_delegate_action: signed_transaction.into(),
+        pending_universal_bootstrap: None,
         on_before_sending_transaction_callback: previous_context
             .on_before_sending_transaction_callback
             .clone(),
