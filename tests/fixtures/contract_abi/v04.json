@@ -1,0 +1,233 @@
+{
+  "schema_version": "0.4.0",
+  "metadata": {
+    "name": "synthetic-token",
+    "version": "1.2.3",
+    "authors": [
+      "Example Dev"
+    ],
+    "build": {
+      "compiler": "rustc 1.86.0",
+      "builder": "cargo-near cargo-near-build 0.6.0"
+    },
+    "wasm_hash": "11111111111111111111111111111111"
+  },
+  "body": {
+    "functions": [
+      {
+        "name": "new",
+        "doc": " Creates the contract.",
+        "kind": "call",
+        "modifiers": [
+          "init"
+        ],
+        "params": {
+          "serialization_type": "json",
+          "args": [
+            {
+              "name": "owner_id",
+              "type_schema": {
+                "$ref": "#/definitions/AccountId"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "deposit",
+        "doc": " Deposits “funds” {with braces}, \"quotes\" and: colons.\n Second line.",
+        "kind": "call",
+        "modifiers": [
+          "payable"
+        ],
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "$ref": "#/definitions/U128"
+          }
+        }
+      },
+      {
+        "name": "on_transfer",
+        "kind": "call",
+        "modifiers": [
+          "private"
+        ],
+        "params": {
+          "serialization_type": "json",
+          "args": [
+            {
+              "name": "amount",
+              "type_schema": {
+                "$ref": "#/definitions/U128"
+              }
+            }
+          ]
+        },
+        "callbacks": [
+          {
+            "serialization_type": "json",
+            "type_schema": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            }
+          }
+        ],
+        "callbacks_vec": {
+          "serialization_type": "json",
+          "type_schema": {
+            "type": "string"
+          }
+        },
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "type": "boolean"
+          }
+        }
+      },
+      {
+        "name": "set_pair",
+        "kind": "call",
+        "params": {
+          "serialization_type": "borsh",
+          "args": [
+            {
+              "name": "pair",
+              "type_schema": {
+                "declaration": "Pair",
+                "definitions": {
+                  "Pair": {
+                    "Struct": [
+                      [
+                        "first",
+                        "u32"
+                      ],
+                      [
+                        "second",
+                        "u32"
+                      ]
+                    ]
+                  },
+                  "u32": {
+                    "Primitive": 4
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "result": {
+          "serialization_type": "borsh",
+          "type_schema": {
+            "declaration": "u32",
+            "definitions": {
+              "u32": {
+                "Primitive": 4
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "get_config",
+        "doc": " Returns the configuration.",
+        "kind": "view",
+        "result": {
+          "serialization_type": "json",
+          "type_schema": {
+            "$ref": "#/definitions/Config"
+          }
+        }
+      },
+      {
+        "name": "ping",
+        "kind": "view"
+      }
+    ],
+    "root_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "String",
+      "type": "string",
+      "definitions": {
+        "AccountId": {
+          "description": "NEAR Account Identifier.",
+          "type": "string"
+        },
+        "Config": {
+          "type": "object",
+          "required": [
+            "limits",
+            "mode",
+            "owner"
+          ],
+          "properties": {
+            "fee": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "maximum": 1500.0
+            },
+            "limits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Limit"
+              }
+            },
+            "mode": {
+              "$ref": "#/definitions/Mode"
+            },
+            "owner": {
+              "$ref": "#/definitions/AccountId"
+            }
+          }
+        },
+        "Limit": {
+          "type": "object",
+          "required": [
+            "max"
+          ],
+          "properties": {
+            "max": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0.0
+            }
+          }
+        },
+        "Mode": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "fast",
+                "safe"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "custom"
+              ],
+              "properties": {
+                "custom": {
+                  "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "U128": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
