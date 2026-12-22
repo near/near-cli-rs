@@ -1,5 +1,3 @@
-use near_gas::NearGas;
-
 use crate::js_command_match::constants::{
     INIT_ARGS_ALIASES, INIT_DEPOSIT_ALIASES, INIT_FUNCTION_ALIASES, INIT_GAS_ALIASES,
     NETWORK_ID_ALIASES, WASM_FILE_ALIASES,
@@ -46,10 +44,7 @@ impl DeployArgs {
             command.push("json-args".to_string());
             command.push(self.init_args.to_owned());
             command.push("prepaid-gas".to_string());
-            command.push(format!(
-                "{} Tgas",
-                NearGas::from_gas(self.init_gas).as_tgas()
-            ));
+            command.push(super::format_exact_tgas(self.init_gas));
             command.push("attached-deposit".to_string());
             command.push(format!("{} NEAR", self.init_deposit));
         } else {
@@ -127,6 +122,18 @@ mod tests {
             (
                 format!("near deploy contract.testnet build/hello_near.wasm --{} mainnet", NETWORK_ID_ALIASES[1]),
                 "contract deploy contract.testnet use-file build/hello_near.wasm without-init-call network-config mainnet sign-with-keychain send".to_string(),
+            ),
+            (
+                format!("near deploy contract.testnet build/hello_near.wasm --initFunction new --initArgs '{args}' --initGas 2500000000000"),
+                format!("contract deploy contract.testnet use-file build/hello_near.wasm with-init-call new json-args '{args}' prepaid-gas '2.5 Tgas' attached-deposit '0 NEAR' network-config testnet sign-with-keychain send")
+            ),
+            (
+                format!("near deploy contract.testnet build/hello_near.wasm --initFunction new --initArgs '{args}' --initGas 500000000000"),
+                format!("contract deploy contract.testnet use-file build/hello_near.wasm with-init-call new json-args '{args}' prepaid-gas '0.5 Tgas' attached-deposit '0 NEAR' network-config testnet sign-with-keychain send")
+            ),
+            (
+                format!("near deploy contract.testnet build/hello_near.wasm --initFunction new --initArgs '{args}' --initGas 1"),
+                format!("contract deploy contract.testnet use-file build/hello_near.wasm with-init-call new json-args '{args}' prepaid-gas '0.000000000001 Tgas' attached-deposit '0 NEAR' network-config testnet sign-with-keychain send")
             ),
         ] {
             let input_cmd = shell_words::split(&input).expect("Input command must be a valid shell command");

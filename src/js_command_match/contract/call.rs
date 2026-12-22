@@ -1,5 +1,3 @@
-use near_gas::NearGas;
-
 use crate::js_command_match::constants::{
     DEFAULT_SEED_PHRASE_PATH, LEDGER_PATH_ALIASES, NETWORK_ID_ALIASES, SIGN_WITH_LEDGER_ALIASES,
     USE_ACCOUNT_ALIASES,
@@ -51,7 +49,7 @@ impl CallArgs {
 
         command.push(self.args.to_owned());
         command.push("prepaid-gas".to_string());
-        command.push(format!("{} Tgas", NearGas::from_gas(self.gas).as_tgas()));
+        command.push(super::format_exact_tgas(self.gas));
         command.push("attached-deposit".to_string());
 
         if self.deposit_yocto != "0" {
@@ -226,6 +224,30 @@ mod tests {
                 ),
                 format!(
                     "contract call-function as-transaction contract.testnet flip_coin json-args '{json_args}' prepaid-gas '30 Tgas' attached-deposit '0 NEAR' sign-as bob.testnet network-config mainnet sign-with-keychain send"
+                ),
+            ),
+            (
+                format!(
+                    "near call contract.testnet flip_coin '{json_args}' --useAccount bob.testnet --gas 2500000000000"
+                ),
+                format!(
+                    "contract call-function as-transaction contract.testnet flip_coin json-args '{json_args}' prepaid-gas '2.5 Tgas' attached-deposit '0 NEAR' sign-as bob.testnet network-config testnet sign-with-keychain send"
+                ),
+            ),
+            (
+                format!(
+                    "near call contract.testnet flip_coin '{json_args}' --useAccount bob.testnet --gas 500000000000"
+                ),
+                format!(
+                    "contract call-function as-transaction contract.testnet flip_coin json-args '{json_args}' prepaid-gas '0.5 Tgas' attached-deposit '0 NEAR' sign-as bob.testnet network-config testnet sign-with-keychain send"
+                ),
+            ),
+            (
+                format!(
+                    "near call contract.testnet flip_coin '{json_args}' --useAccount bob.testnet --gas 1"
+                ),
+                format!(
+                    "contract call-function as-transaction contract.testnet flip_coin json-args '{json_args}' prepaid-gas '0.000000000001 Tgas' attached-deposit '0 NEAR' sign-as bob.testnet network-config testnet sign-with-keychain send"
                 ),
             ),
         ] {
