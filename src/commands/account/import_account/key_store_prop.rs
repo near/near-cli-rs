@@ -91,6 +91,7 @@ impl RecoverableKey {
                 })
             }
             crate::common::SignatureScheme::MlDsa65 => {
+                // TODO(vsavchyn-dev): switch to near-slip10
                 let seed = crate::common::derive_ml_dsa_65_seed_from_bip39_seed(
                     &master_seed_phrase.to_seed(""),
                     &seed_phrase_hd_path,

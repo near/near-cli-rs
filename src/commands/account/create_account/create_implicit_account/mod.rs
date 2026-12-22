@@ -5,7 +5,6 @@ use color_eyre::eyre::Context;
 use inquire::CustomType;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
-pub mod initialize_with_sponsor;
 mod use_auto_generation;
 #[cfg(feature = "ledger")]
 mod use_ledger;
@@ -39,11 +38,6 @@ pub enum Mode {
     ))]
     /// Use seed phrase to create an implicit or universal (0u) account
     UseSeedPhrase(self::use_seed_phrase::SaveWithSeedPhrase),
-    #[strum_discriminants(strum(
-        message = "initialize-with-sponsor  - Initialize a zero-balance 0u universal account via near-account-sponsor"
-    ))]
-    /// Initialize a zero-balance 0u universal account via near-account-sponsor
-    InitializeWithSponsor(self::initialize_with_sponsor::InitializeWithSponsor),
 }
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
