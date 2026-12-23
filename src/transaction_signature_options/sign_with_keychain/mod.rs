@@ -99,20 +99,8 @@ impl SignKeychainContext {
                 ) {
                 Ok(rpc_response) => {
                     let access_key_list = rpc_response.access_key_list_view()?;
-                    let res = access_key_list
-                        .keys
+                    let res = super::signing_key_candidates(access_key_list.keys, want_gas_key)
                         .into_iter()
-                        .filter(|key| {
-                            if want_gas_key {
-                                super::is_gas_key_permission(&key.access_key.permission)
-                            } else {
-                                matches!(
-                                    key.access_key.permission,
-                                    near_primitives::views::AccessKeyPermissionView::FullAccess
-                                )
-                            }
-                        })
-                        .map(|key| key.public_key)
                         .find_map(|public_key| {
                             let keyring = keyring::Entry::new(
                                 &service_name,

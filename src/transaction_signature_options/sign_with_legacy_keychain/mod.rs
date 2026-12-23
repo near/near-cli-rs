@@ -81,37 +81,16 @@ impl SignLegacyKeychainContext {
                         near_primitives::types::Finality::Final.into(),
                     ) {
                     Ok(rpc_response) => {
-                        let full_access_key_filenames = rpc_response
-                            .access_key_list_view()?
-                            .keys
-                            .iter()
-                            .filter(|access_key_info| {
-                                if want_gas_key {
-                                    super::is_gas_key_permission(
-                                        &access_key_info.access_key.permission,
-                                    )
-                                } else {
-                                    matches!(
-                                        access_key_info.access_key.permission,
-                                        near_primitives::views::AccessKeyPermissionView::FullAccess
-                                    )
-                                }
-                            })
-                            .map(|access_key_info| {
-                                format!(
+                        let access_key_list = rpc_response.access_key_list_view()?;
+                        super::signing_key_candidates(access_key_list.keys, want_gas_key)
+                            .into_iter()
+                            .map(|public_key| {
+                                signer_keychain_folder.join(format!(
                                     "{}.json",
-                                    access_key_info.public_key.to_string().replace(":", "_")
-                                )
-                                .into()
+                                    public_key.to_string().replace(':', "_")
+                                ))
                             })
-                            .collect::<std::collections::HashSet<std::ffi::OsString>>();
-
-                        signer_keychain_folder
-                            .read_dir()
-                            .wrap_err("There are no access keys found in the keychain for the signer account. Import an access key for an account before signing transactions with keychain.")?
-                            .filter_map(Result::ok)
-                            .find(|entry| full_access_key_filenames.contains(&entry.file_name()))
-                            .map(|signer_access_key| signer_access_key.path())
+                            .find(|path| path.exists())
                             .unwrap_or_else(|| fallback_account_file.clone())
                     }
                     Err(err)

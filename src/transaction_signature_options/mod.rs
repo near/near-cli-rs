@@ -287,6 +287,30 @@ pub(crate) fn is_gas_key_permission(
     )
 }
 
+/// Returns the on-chain keys that can sign: gas keys if `want_gas_key` is set, full-access
+/// keys otherwise. Post-quantum keys come first; the order is otherwise unchanged.
+pub(crate) fn signing_key_candidates(
+    access_keys: Vec<near_primitives::views::AccessKeyInfoView>,
+    want_gas_key: bool,
+) -> Vec<near_crypto::PublicKeyHandle> {
+    let mut candidates = access_keys
+        .into_iter()
+        .filter(|key| {
+            if want_gas_key {
+                is_gas_key_permission(&key.access_key.permission)
+            } else {
+                matches!(
+                    key.access_key.permission,
+                    near_primitives::views::AccessKeyPermissionView::FullAccess
+                )
+            }
+        })
+        .map(|key| key.public_key)
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|public_key| !public_key.key_type().is_post_quantum());
+    candidates
+}
+
 /// Online path: query the access key for `signer_id`/`public_key` and resolve the next
 /// nonce, the recent block hash and block height.
 ///
@@ -445,6 +469,49 @@ mod tests {
             block_hash: near_primitives::hash::CryptoHash::default(),
             actions: vec![],
         }
+    }
+
+    #[test]
+    fn signing_key_candidates_put_post_quantum_keys_first() {
+        use near_crypto::{KeyType, PublicKeyHandle, SecretKey};
+        use near_primitives::views::{AccessKeyInfoView, AccessKeyPermissionView, AccessKeyView};
+
+        let full_access = AccessKeyPermissionView::FullAccess;
+        let gas_key = AccessKeyPermissionView::GasKeyFullAccess {
+            balance: near_token::NearToken::from_near(1),
+            num_nonces: 1,
+        };
+        let access_keys: Vec<_> = [
+            (KeyType::ED25519, &full_access),
+            (KeyType::ED25519, &gas_key),
+            (KeyType::SECP256K1, &full_access),
+            (KeyType::MLDSA65, &full_access),
+            (KeyType::MLDSA65, &gas_key),
+        ]
+        .into_iter()
+        .map(|(key_type, permission)| AccessKeyInfoView {
+            public_key: PublicKeyHandle::from(&SecretKey::from_random(key_type).public_key()),
+            access_key: AccessKeyView {
+                nonce: 0,
+                permission: permission.clone(),
+            },
+        })
+        .collect();
+        let expected = |indexes: &[usize]| -> Vec<PublicKeyHandle> {
+            indexes
+                .iter()
+                .map(|&index| access_keys[index].public_key.clone())
+                .collect()
+        };
+
+        assert_eq!(
+            signing_key_candidates(access_keys.clone(), false),
+            expected(&[3, 0, 2])
+        );
+        assert_eq!(
+            signing_key_candidates(access_keys.clone(), true),
+            expected(&[4, 1])
+        );
     }
 
     #[test]
