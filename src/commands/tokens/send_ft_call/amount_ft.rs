@@ -31,22 +31,18 @@ impl AmountFtContext {
         previous_context: super::FtContractContext,
         scope: &<AmountFt as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        let ft_transfer_amount =
-            if let crate::types::ft_properties::FungibleTokenTransferAmount::MaxAmount =
-                scope.ft_transfer_amount
-            {
-                crate::types::ft_properties::FungibleTokenTransferAmount::MaxAmount
-            } else if previous_context.global_context.offline
-                && previous_context.ft_contract.ft_metadata.symbol.is_empty()
-            {
+        if previous_context.global_context.offline
+            && let crate::types::ft_properties::FungibleTokenTransferAmount::ExactAmount(ft) =
+                &scope.ft_transfer_amount
+        {
+            if previous_context.ft_contract.ft_metadata.symbol.is_empty() {
                 return Err(color_eyre::Report::msg(
                     "Cannot enter an exact FT amount to transfer in offline mode when FT metadata does not contain symbol information, because the prompt for entering FT amount will not contain token symbol information, and the amount of decimals in the entered amount will not be validated against the decimals specified in FT metadata.",
                 ));
-            } else {
-                scope
-                    .ft_transfer_amount
-                    .normalize(&previous_context.ft_contract.ft_metadata)?
-            };
+            }
+            ft.normalize(&previous_context.ft_contract.ft_metadata)?;
+        }
+        let ft_transfer_amount = scope.ft_transfer_amount.clone();
 
         Ok(Self {
             global_context: previous_context.global_context,
@@ -81,22 +77,28 @@ impl AmountFt {
             )));
         }
 
-        Ok(Some(
-            CustomType::<crate::types::ft_properties::FungibleTokenTransferAmount>::new(&format!(
-                "Enter an FT amount to transfer (example: 10 {symbol} or 0.5 {symbol} or \"all\" to transfer the entire amount of fungible tokens from your account):",
-                symbol = ft_metadata.symbol
-            ))
-            .with_validator(move |ft: &crate::types::ft_properties::FungibleTokenTransferAmount| {
-                match ft.normalize(&ft_metadata) {
+        let message = format!(
+            "Enter an FT amount to transfer (example: 10 {symbol} or 0.5 {symbol} or \"all\" to transfer the entire amount of fungible tokens from your account):",
+            symbol = ft_metadata.symbol
+        );
+        let mut prompt =
+            CustomType::<crate::types::ft_properties::FungibleTokenTransferAmount>::new(&message)
+                .with_formatter(&|ft| ft.to_string());
+
+        if context.global_context.offline {
+            prompt = prompt.with_validator(
+                move |ft: &crate::types::ft_properties::FungibleTokenTransferAmount| match ft
+                    .normalize(&ft_metadata)
+                {
                     Err(err) => Ok(inquire::validator::Validation::Invalid(
                         inquire::validator::ErrorMessage::Custom(err.to_string()),
                     )),
                     Ok(_) => Ok(inquire::validator::Validation::Valid),
-                }
-            })
-            .with_formatter(&|ft| ft.to_string())
-            .prompt()?,
-        ))
+                },
+            );
+        }
+
+        Ok(Some(prompt.prompt()?))
     }
 }
 
@@ -234,12 +236,14 @@ fn build_action_context(
     previous_context: FtTransferCallParamsContext,
     msg: String,
 ) -> color_eyre::eyre::Result<crate::commands::ActionContext> {
+    let selected_ft_metadata = std::sync::Arc::new(std::sync::Mutex::new(None));
     let get_prepopulated_transaction_after_getting_network_callback: crate::commands::GetPrepopulatedTransactionAfterGettingNetworkCallback =
         std::sync::Arc::new({
             let signer_account_id = previous_context.signer_account_id.clone();
             let ft_contract_account_id = previous_context.ft_contract_account_id.clone();
             let receiver_account_id = previous_context.receiver_account_id.clone();
             let ft_transfer_amount = previous_context.ft_transfer_amount.clone();
+            let selected_ft_metadata = selected_ft_metadata.clone();
             let memo = previous_context.memo.clone();
             let msg = msg.clone();
             let gas = previous_context.gas;
@@ -260,21 +264,43 @@ fn build_action_context(
                     });
                 }
 
-                let amount_ft = if let crate::types::ft_properties::FungibleTokenTransferAmount::ExactAmount(ft) = &ft_transfer_amount {
-                    ft
-                } else {
-                    if previous_context.global_context.offline {
-                        return Err(color_eyre::Report::msg(
-                    "It is not possible to calculate the full amount of fungible tokens in your account offline."
-                        ));
+                let (amount_ft, metadata) = match &ft_transfer_amount {
+                    crate::types::ft_properties::FungibleTokenTransferAmount::ExactAmount(ft) => {
+                        let metadata = if previous_context.global_context.offline {
+                            previous_context.ft_metadata.clone()
+                        } else {
+                            crate::types::ft_properties::params_ft_metadata(
+                                ft_contract_account_id.clone(),
+                                network_config,
+                                near_primitives::types::Finality::Final.into(),
+                            )?
+                        };
+                        (ft.normalize(&metadata)?, metadata)
                     }
-                    &crate::commands::tokens::send_ft::get_ft_balance_for_account(
-                        network_config,
-                        &signer_account_id,
-                        &ft_contract_account_id,
-                        near_primitives::types::Finality::Final.into(),
-                    )?
+                    crate::types::ft_properties::FungibleTokenTransferAmount::MaxAmount => {
+                        if previous_context.global_context.offline {
+                            return Err(color_eyre::Report::msg(
+                        "It is not possible to calculate the full amount of fungible tokens in your account offline."
+                            ));
+                        }
+                        let amount_ft =
+                            crate::commands::tokens::send_ft::get_ft_balance_for_account(
+                                network_config,
+                                &signer_account_id,
+                                &ft_contract_account_id,
+                                near_primitives::types::Finality::Final.into(),
+                            )?;
+                        let metadata = crate::types::ft_properties::FtMetadata {
+                            decimals: amount_ft.decimals(),
+                            symbol: amount_ft.symbol().to_string(),
+                        };
+                        (amount_ft, metadata)
+                    }
                 };
+                *selected_ft_metadata
+                    .lock()
+                    .map_err(|_| color_eyre::eyre::eyre!("Failed to store selected FT metadata"))? =
+                    Some(metadata);
 
                 super::get_prepopulated_transaction(
                     previous_context.global_context.offline,
@@ -282,7 +308,7 @@ fn build_action_context(
                     &ft_contract_account_id,
                     &receiver_account_id,
                     &signer_account_id,
-                    amount_ft,
+                    &amount_ft,
                     &memo,
                     &msg,
                     deposit,
@@ -294,7 +320,7 @@ fn build_action_context(
     let on_after_sending_transaction_callback: crate::transaction_signature_options::OnAfterSendingTransactionCallback = std::sync::Arc::new({
         let signer_account_id = previous_context.signer_account_id.clone();
         let ft_contract_account_id = previous_context.ft_contract_account_id.clone();
-        let ft_metadata = previous_context.ft_metadata.clone();
+        let selected_ft_metadata = selected_ft_metadata.clone();
         let receiver_account_id = previous_context.receiver_account_id.clone();
         let verbosity = previous_context.global_context.verbosity;
 
@@ -376,6 +402,11 @@ fn build_action_context(
                         | near_primitives::views::FinalExecutionStatus::Started => None,
                     };
 
+                    let ft_metadata = selected_ft_metadata
+                        .lock()
+                        .map_err(|_| color_eyre::eyre::eyre!("Failed to read selected FT metadata"))?
+                        .clone()
+                        .ok_or_else(|| color_eyre::eyre::eyre!("Selected FT metadata is unavailable"))?;
                     let requested_amount = ft_transfer_call.as_ref().map(|ft_transfer_call| {
                         crate::types::ft_properties::FungibleToken::from_params_ft(
                             ft_transfer_call.amount,

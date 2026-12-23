@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0](https://github.com/near/near-cli-rs/compare/v0.32.0...v0.33.0) - 2026-12-22
+
+### Added
+
+- create 0u accounts from ML-DSA-65 keys in create-account fund-later ([#752](https://github.com/near/near-cli-rs/pull/752))
+- [**breaking**] support UniversalStateInit as state-init and deprecate deterministic-state-init ([#751](https://github.com/near/near-cli-rs/pull/751))
+
+### Fixed
+
+- *(tokens)* use the selected network's FT metadata for send-ft and send-ft-call amounts ([#755](https://github.com/near/near-cli-rs/pull/755))
+- fall back to legacy credentials without a one-second pause ([#760](https://github.com/near/near-cli-rs/pull/760))
+- skip FT suggestion downloads at CLI startup ([#761](https://github.com/near/near-cli-rs/pull/761))
+- run the command's sending callbacks when signing with MPC ([#740](https://github.com/near/near-cli-rs/pull/740))
+- parse FT amounts whose symbol contains a digit or dot ([#741](https://github.com/near/near-cli-rs/pull/741))
+- accept FT amounts with an all-zero fraction ([#748](https://github.com/near/near-cli-rs/pull/748))
+- show fractional validator fees in staking validator-list ([#744](https://github.com/near/near-cli-rs/pull/744))
+
 ## [0.32.0](https://github.com/near/near-cli-rs/compare/v0.31.1...v0.32.0) - 2026-12-07
 
 ### Fixed
