@@ -287,28 +287,39 @@ pub(crate) fn is_gas_key_permission(
     )
 }
 
-/// Returns the on-chain keys that can sign: gas keys if `want_gas_key` is set, full-access
-/// keys otherwise. Post-quantum keys come first; the order is otherwise unchanged.
+/// Returns the on-chain keys that can sign: gas keys if `nonce_index` is given, full-access
+/// keys otherwise. Gas keys that have the requested nonce come first, then post-quantum keys;
+/// the order is otherwise unchanged.
 pub(crate) fn signing_key_candidates(
     access_keys: Vec<near_primitives::views::AccessKeyInfoView>,
-    want_gas_key: bool,
+    nonce_index: Option<u64>,
 ) -> Vec<near_crypto::PublicKeyHandle> {
+    use near_primitives::views::AccessKeyPermissionView;
+
     let mut candidates = access_keys
         .into_iter()
-        .filter(|key| {
-            if want_gas_key {
-                is_gas_key_permission(&key.access_key.permission)
-            } else {
-                matches!(
-                    key.access_key.permission,
-                    near_primitives::views::AccessKeyPermissionView::FullAccess
-                )
-            }
+        .filter_map(|key| {
+            let has_nonce = match (nonce_index, &key.access_key.permission) {
+                (None, AccessKeyPermissionView::FullAccess) => true,
+                (
+                    Some(nonce_index),
+                    AccessKeyPermissionView::GasKeyFullAccess { num_nonces, .. }
+                    | AccessKeyPermissionView::GasKeyFunctionCall { num_nonces, .. },
+                ) => nonce_index < u64::from(*num_nonces),
+                _ => return None,
+            };
+            Some((has_nonce, key.public_key))
         })
-        .map(|key| key.public_key)
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|public_key| !public_key.key_type().is_post_quantum());
+    // Keys without the requested nonce stay in the list, so that signing with one of them
+    // still reports the out-of-range index.
+    candidates.sort_by_key(|(has_nonce, public_key)| {
+        (!has_nonce, !public_key.key_type().is_post_quantum())
+    });
     candidates
+        .into_iter()
+        .map(|(_, public_key)| public_key)
+        .collect()
 }
 
 /// Online path: query the access key for `signer_id`/`public_key` and resolve the next
@@ -477,23 +488,23 @@ mod tests {
         use near_primitives::views::{AccessKeyInfoView, AccessKeyPermissionView, AccessKeyView};
 
         let full_access = AccessKeyPermissionView::FullAccess;
-        let gas_key = AccessKeyPermissionView::GasKeyFullAccess {
+        let gas_key = |num_nonces| AccessKeyPermissionView::GasKeyFullAccess {
             balance: near_token::NearToken::from_near(1),
-            num_nonces: 1,
+            num_nonces,
         };
         let access_keys: Vec<_> = [
-            (KeyType::ED25519, &full_access),
-            (KeyType::ED25519, &gas_key),
-            (KeyType::SECP256K1, &full_access),
-            (KeyType::MLDSA65, &full_access),
-            (KeyType::MLDSA65, &gas_key),
+            (KeyType::ED25519, full_access.clone()),
+            (KeyType::ED25519, gas_key(4)),
+            (KeyType::SECP256K1, full_access.clone()),
+            (KeyType::MLDSA65, full_access),
+            (KeyType::MLDSA65, gas_key(1)),
         ]
         .into_iter()
         .map(|(key_type, permission)| AccessKeyInfoView {
             public_key: PublicKeyHandle::from(&SecretKey::from_random(key_type).public_key()),
             access_key: AccessKeyView {
                 nonce: 0,
-                permission: permission.clone(),
+                permission,
             },
         })
         .collect();
@@ -505,12 +516,17 @@ mod tests {
         };
 
         assert_eq!(
-            signing_key_candidates(access_keys.clone(), false),
+            signing_key_candidates(access_keys.clone(), None),
             expected(&[3, 0, 2])
         );
         assert_eq!(
-            signing_key_candidates(access_keys.clone(), true),
+            signing_key_candidates(access_keys.clone(), Some(0)),
             expected(&[4, 1])
+        );
+        // The ML-DSA-65 gas key has a single nonce.
+        assert_eq!(
+            signing_key_candidates(access_keys.clone(), Some(2)),
+            expected(&[1, 4])
         );
     }
 

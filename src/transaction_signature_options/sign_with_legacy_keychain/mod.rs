@@ -50,11 +50,6 @@ impl SignLegacyKeychainContext {
 
         let network_config = previous_context.network_config.clone();
 
-        // A `--nonce-index` means the user wants to sign with a gas key, so match
-        // gas-key credential files (gas keys are excluded from the ordinary
-        // full-access selection); otherwise keep the full-access-only behavior.
-        let want_gas_key = scope.nonce_index.is_some();
-
         let keychain_folder = previous_context
             .global_context
             .config
@@ -82,7 +77,9 @@ impl SignLegacyKeychainContext {
                     ) {
                     Ok(rpc_response) => {
                         let access_key_list = rpc_response.access_key_list_view()?;
-                        super::signing_key_candidates(access_key_list.keys, want_gas_key)
+                        // A `--nonce-index` means the user wants to sign with a gas key; without it
+                        // only full-access keys are considered.
+                        super::signing_key_candidates(access_key_list.keys, scope.nonce_index)
                             .into_iter()
                             .map(|public_key| {
                                 signer_keychain_folder.join(format!(

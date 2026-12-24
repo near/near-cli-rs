@@ -58,11 +58,6 @@ impl SignKeychainContext {
             previous_context.prepopulated_transaction.signer_id.as_str()
         ));
 
-        // A `--nonce-index` means the user wants to sign with a gas key, so select
-        // one from the keychain (gas keys are excluded from the ordinary
-        // full-access selection); otherwise keep the full-access-only behavior.
-        let want_gas_key = scope.nonce_index.is_some();
-
         let password = if previous_context.global_context.offline {
             let signer_public_key = scope
                 .signer_public_key
@@ -99,19 +94,23 @@ impl SignKeychainContext {
                 ) {
                 Ok(rpc_response) => {
                     let access_key_list = rpc_response.access_key_list_view()?;
-                    let res = super::signing_key_candidates(access_key_list.keys, want_gas_key)
-                        .into_iter()
-                        .find_map(|public_key| {
-                            let keyring = keyring::Entry::new(
-                                &service_name,
-                                &format!(
-                                    "{}:{}",
-                                    previous_context.prepopulated_transaction.signer_id, public_key
-                                ),
-                            )
-                            .ok()?;
-                            keyring.get_password().ok()
-                        });
+                    // A `--nonce-index` means the user wants to sign with a gas key; without it
+                    // only full-access keys are considered.
+                    let res =
+                        super::signing_key_candidates(access_key_list.keys, scope.nonce_index)
+                            .into_iter()
+                            .find_map(|public_key| {
+                                let keyring = keyring::Entry::new(
+                                    &service_name,
+                                    &format!(
+                                        "{}:{}",
+                                        previous_context.prepopulated_transaction.signer_id,
+                                        public_key
+                                    ),
+                                )
+                                .ok()?;
+                                keyring.get_password().ok()
+                            });
 
                     match res {
                         Some(password) => password,
