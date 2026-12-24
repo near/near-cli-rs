@@ -1,4 +1,5 @@
-#![cfg(feature = "self-update")]
+// On Windows, the config directory can't be changed through the environment.
+#![cfg(all(unix, feature = "self-update"))]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -21,7 +22,6 @@ fn run_with_stalled_proxy(args: &[&str]) -> (Output, Vec<String>) {
         .current_dir(home.path())
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path())
-        .env("APPDATA", home.path())
         .env("TMPDIR", home.path())
         .env("HTTPS_PROXY", &proxy_url)
         .env("https_proxy", &proxy_url)
