@@ -342,7 +342,7 @@ fn sign_transaction_with_usb(
         }
     };
 
-    let mut signed_transaction = near_primitives::transaction::SignedTransaction::new(
+    let signed_transaction = near_primitives::transaction::SignedTransaction::new(
         signature.clone(),
         unsigned_transaction,
     );
@@ -357,15 +357,17 @@ fn sign_transaction_with_usb(
         ))
     );
 
+    let mut signed_transaction_or_signed_delegate_action =
+        super::SignedTransactionOrSignedDelegateAction::from(signed_transaction);
     (previous_context.on_after_signing_callback)(
-        &mut signed_transaction,
+        &mut signed_transaction_or_signed_delegate_action,
         &previous_context.network_config,
     )?;
 
     Ok(UsbConnectionContext(super::SubmitContext {
         network_config: previous_context.network_config.clone(),
         global_context: previous_context.global_context.clone(),
-        signed_transaction_or_signed_delegate_action: signed_transaction.into(),
+        signed_transaction_or_signed_delegate_action,
         pending_universal_bootstrap: None,
         on_before_sending_transaction_callback: previous_context
             .on_before_sending_transaction_callback
@@ -612,7 +614,7 @@ fn sign_transaction_with_ble(
         }
     };
 
-    let mut signed_transaction = near_primitives::transaction::SignedTransaction::new(
+    let signed_transaction = near_primitives::transaction::SignedTransaction::new(
         signature.clone(),
         unsigned_transaction,
     );
@@ -627,15 +629,17 @@ fn sign_transaction_with_ble(
         ))
     );
 
+    let mut signed_transaction_or_signed_delegate_action =
+        super::SignedTransactionOrSignedDelegateAction::from(signed_transaction);
     (previous_context.on_after_signing_callback)(
-        &mut signed_transaction,
+        &mut signed_transaction_or_signed_delegate_action,
         &previous_context.network_config,
     )?;
 
     Ok(BluetoothConnectionContext(super::SubmitContext {
         network_config: previous_context.network_config.clone(),
         global_context: previous_context.global_context.clone(),
-        signed_transaction_or_signed_delegate_action: signed_transaction.into(),
+        signed_transaction_or_signed_delegate_action,
         pending_universal_bootstrap: None,
         on_before_sending_transaction_callback: previous_context
             .on_before_sending_transaction_callback

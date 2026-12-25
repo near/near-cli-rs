@@ -63,7 +63,7 @@ pub type OnBeforeSigningCallback = std::sync::Arc<
 
 pub type OnAfterSigningCallback = std::sync::Arc<
     dyn Fn(
-        &mut near_primitives::transaction::SignedTransaction,
+        &mut crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction,
         &crate::config::NetworkConfig,
     ) -> crate::CliResult,
 >;
