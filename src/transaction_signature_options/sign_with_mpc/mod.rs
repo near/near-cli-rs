@@ -1,6 +1,9 @@
 use color_eyre::{eyre::Context, owo_colors::OwoColorize};
 use inquire::CustomType;
-use near_primitives::transaction::{Transaction, TransactionV0};
+use near_primitives::{
+    action::delegate::DelegateAction,
+    transaction::{Transaction, TransactionV0},
+};
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 use crate::common::{JsonRpcClientExt, RpcQueryResponseExt};
@@ -8,6 +11,67 @@ use crate::common::{JsonRpcClientExt, RpcQueryResponseExt};
 pub mod mpc_sign_request;
 pub mod mpc_sign_result;
 mod mpc_sign_with;
+
+#[derive(Clone)]
+enum MpcPayload {
+    Transaction(Transaction),
+    DelegateAction(DelegateAction),
+}
+
+impl MpcPayload {
+    fn hash(&self) -> near_primitives::hash::CryptoHash {
+        match self {
+            Self::Transaction(transaction) => transaction.get_hash_and_size().0,
+            Self::DelegateAction(delegate_action) => delegate_action.get_nep461_hash(),
+        }
+    }
+
+    fn public_key(&self) -> &near_crypto::PublicKey {
+        match self {
+            Self::Transaction(transaction) => transaction.public_key(),
+            Self::DelegateAction(delegate_action) => &delegate_action.public_key,
+        }
+    }
+
+    fn signer_id(&self) -> &near_primitives::types::AccountId {
+        match self {
+            Self::Transaction(transaction) => transaction.signer_id(),
+            Self::DelegateAction(delegate_action) => &delegate_action.sender_id,
+        }
+    }
+
+    fn receiver_id(&self) -> &near_primitives::types::AccountId {
+        match self {
+            Self::Transaction(transaction) => transaction.receiver_id(),
+            Self::DelegateAction(delegate_action) => &delegate_action.receiver_id,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Transaction(_) => "transaction",
+            Self::DelegateAction(_) => "delegate action",
+        }
+    }
+
+    fn into_signed(
+        self,
+        signature: near_crypto::Signature,
+    ) -> crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction {
+        match self {
+            Self::Transaction(transaction) => {
+                near_primitives::transaction::SignedTransaction::new(signature, transaction).into()
+            }
+            Self::DelegateAction(delegate_action) => {
+                near_primitives::action::delegate::SignedDelegateAction {
+                    delegate_action,
+                    signature,
+                }
+                .into()
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
 #[interactive_clap(input_context = crate::commands::TransactionContext)]
@@ -17,6 +81,10 @@ pub struct SignMpc {
     /// What is the Admin account address?
     admin_account_id: crate::types::account_id::AccountId,
 
+    #[interactive_clap(long)]
+    #[interactive_clap(skip_interactive_input)]
+    meta_transaction_valid_for: Option<u64>,
+
     #[interactive_clap(subcommand)]
     /// What is key type for deriving key?
     mpc_key_type: MpcKeyType,
@@ -25,6 +93,7 @@ pub struct SignMpc {
 #[derive(Clone)]
 pub struct SignMpcContext {
     admin_account_id: near_primitives::types::AccountId,
+    meta_transaction_valid_for: Option<u64>,
     tx_context: crate::commands::TransactionContext,
 }
 
@@ -54,6 +123,7 @@ impl SignMpcContext {
 
         Ok(SignMpcContext {
             admin_account_id: scope.admin_account_id.clone().into(),
+            meta_transaction_valid_for: scope.meta_transaction_valid_for,
             tx_context: previous_context,
         })
     }
@@ -87,6 +157,7 @@ pub enum MpcKeyType {
 pub struct MpcKeyTypeContext {
     admin_account_id: near_primitives::types::AccountId,
     key_type: near_crypto::KeyType,
+    meta_transaction_valid_for: Option<u64>,
     tx_context: crate::commands::TransactionContext,
 }
 
@@ -110,6 +181,7 @@ impl MpcKeyTypeSecpContext {
         Ok(Self(MpcKeyTypeContext {
             admin_account_id: previous_context.admin_account_id,
             key_type: near_crypto::KeyType::SECP256K1,
+            meta_transaction_valid_for: previous_context.meta_transaction_valid_for,
             tx_context: previous_context.tx_context,
         }))
     }
@@ -141,6 +213,7 @@ impl MpcKeyTypeEdContext {
         Ok(Self(MpcKeyTypeContext {
             admin_account_id: previous_context.admin_account_id,
             key_type: near_crypto::KeyType::ED25519,
+            meta_transaction_valid_for: previous_context.meta_transaction_valid_for,
             tx_context: previous_context.tx_context,
         }))
     }
@@ -171,6 +244,8 @@ pub struct MpcDeriveKeyContext {
     derivation_path: String,
     nonce: near_primitives::types::Nonce,
     block_hash: near_primitives::hash::CryptoHash,
+    block_height: u64,
+    meta_transaction_valid_for: Option<u64>,
     tx_context: crate::commands::TransactionContext,
 }
 
@@ -240,6 +315,8 @@ impl MpcDeriveKeyContext {
                 .nonce
                 + 1,
             block_hash: json_rpc_response.block_hash,
+            block_height: json_rpc_response.block_height,
+            meta_transaction_valid_for: previous_context.meta_transaction_valid_for,
             tx_context: previous_context.tx_context,
         })
     }
@@ -306,6 +383,8 @@ pub struct PrepaidGasContext {
     derivation_path: String,
     nonce: near_primitives::types::Nonce,
     block_hash: near_primitives::hash::CryptoHash,
+    block_height: u64,
+    meta_transaction_valid_for: Option<u64>,
     tx_context: crate::commands::TransactionContext,
     gas: crate::common::NearGas,
 }
@@ -321,6 +400,8 @@ impl PrepaidGasContext {
             derivation_path: previous_context.derivation_path,
             nonce: previous_context.nonce,
             block_hash: previous_context.block_hash,
+            block_height: previous_context.block_height,
+            meta_transaction_valid_for: previous_context.meta_transaction_valid_for,
             tx_context: previous_context.tx_context,
             gas: scope.gas,
         })
@@ -376,7 +457,7 @@ pub struct DepositContext {
     mpc_contract_address: near_primitives::types::AccountId,
     gas: crate::common::NearGas,
     deposit: crate::types::near_token::NearToken,
-    original_payload_transaction: Transaction,
+    original_payload: MpcPayload,
     mpc_sign_request_serialized: Vec<u8>,
     global_context: crate::GlobalContext,
     network_config: crate::config::NetworkConfig,
@@ -417,16 +498,28 @@ impl DepositContext {
             &previous_context.tx_context.network_config,
         )?;
 
-        let mpc_tx_payload = Transaction::V0(payload);
-        let hashed_payload = near_primitives::hash::CryptoHash::hash_borsh(&mpc_tx_payload).0;
+        let transaction = Transaction::V0(payload);
+        let original_payload = if previous_context.tx_context.sign_as_delegate_action {
+            let max_block_height = previous_context.block_height
+                + previous_context
+                    .meta_transaction_valid_for
+                    .unwrap_or(super::META_TRANSACTION_VALID_FOR_DEFAULT);
+            MpcPayload::DelegateAction(super::delegate_action_from_transaction(
+                transaction,
+                max_block_height,
+            )?)
+        } else {
+            MpcPayload::Transaction(transaction)
+        };
+        let hashed_payload = original_payload.hash();
 
         let payload: mpc_sign_request::MpcSignPayload =
             match previous_context.derived_public_key.key_type() {
                 near_crypto::KeyType::ED25519 => {
-                    mpc_sign_request::MpcSignPayload::Eddsa(hashed_payload.to_vec())
+                    mpc_sign_request::MpcSignPayload::Eddsa(hashed_payload.as_ref().to_vec())
                 }
                 near_crypto::KeyType::SECP256K1 => {
-                    mpc_sign_request::MpcSignPayload::Ecdsa(hashed_payload)
+                    mpc_sign_request::MpcSignPayload::Ecdsa(hashed_payload.0)
                 }
                 near_crypto::KeyType::MLDSA65 => {
                     return Err(color_eyre::eyre::eyre!(
@@ -455,7 +548,7 @@ impl DepositContext {
                 .get_mpc_contract_account_id()?,
             gas: previous_context.gas,
             deposit: scope.deposit,
-            original_payload_transaction: mpc_tx_payload,
+            original_payload,
             mpc_sign_request_serialized,
             global_context: previous_context.tx_context.global_context,
             network_config: previous_context.tx_context.network_config,
@@ -525,9 +618,14 @@ impl From<DepositContext> for crate::commands::TransactionContext {
             ))
         );
 
-        let original_transaction_for_signing = item.original_payload_transaction.clone();
-        let original_transaction_for_after_send = item.original_payload_transaction.clone();
-        let original_transaction_hash = item.original_payload_transaction.get_hash_and_size().0;
+        debug_assert_eq!(
+            item.sign_as_delegate_action,
+            matches!(&item.original_payload, MpcPayload::DelegateAction(_))
+        );
+        let original_payload_for_signing = item.original_payload.clone();
+        let original_payload_for_after_send = item.original_payload.clone();
+        let original_payload_hash_for_after_send = item.original_payload.hash();
+        let original_payload_hash_for_before_send = item.original_payload.hash();
         let global_context_for_after_send = item.global_context.clone();
         let original_on_before_sending_transaction_callback =
             item.on_before_sending_transaction_callback.clone();
@@ -537,32 +635,38 @@ impl From<DepositContext> for crate::commands::TransactionContext {
             item.on_after_sending_transaction_callback.clone();
         let original_on_after_sending_transaction_callback_for_dao =
             original_on_after_sending_transaction_callback.clone();
+        let original_on_sending_delegate_action_callback_for_dao =
+            item.on_sending_delegate_action_callback.clone();
         let suppress_function_return_value = item.suppress_function_return_value;
+        let mpc_contract_address = item.mpc_contract_address.clone();
 
         let on_after_signing_callback: crate::commands::OnAfterSigningCallback =
             std::sync::Arc::new({
-                move |signed_transaction_to_replace, network_config| {
-                    if let Some(near_primitives::action::Action::FunctionCall(fc)) =
-                        signed_transaction_to_replace.transaction.actions().first()
+                move |signed_transaction_or_signed_delegate_action, network_config| {
+                    if let crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(signed_transaction) =
+                        signed_transaction_or_signed_delegate_action
+                        && let Some(near_primitives::action::Action::FunctionCall(function_call)) =
+                            signed_transaction.transaction.actions().first()
+                        && function_call.method_name == "add_proposal"
                     {
-                        // NOTE: Early exit if it is a DAO, it will be required to enter different
-                        // flow for it
-                        if fc.method_name == "add_proposal" {
-                            return Ok(());
-                        }
+                        return Ok(());
                     }
 
-                    let unsigned_transaction = original_transaction_for_signing.clone();
-
-                    let sender_id = unsigned_transaction.signer_id().clone();
-                    let receiver_id = unsigned_transaction.receiver_id().clone();
-                    let contract_id = item.mpc_contract_address.clone();
-                    let sign_request_tx = signed_transaction_to_replace.clone();
+                    let sign_request_transaction = match signed_transaction_or_signed_delegate_action {
+                        crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
+                            transaction,
+                        ) => transaction,
+                        crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(_) => {
+                            return Err(color_eyre::eyre::eyre!(
+                                "The MPC sign request must be sent as a regular transaction"
+                            ));
+                        }
+                    };
 
                     let sign_outcome_view =
                         match crate::transaction_signature_options::send::sending_signed_transaction(
                             network_config,
-                            &sign_request_tx,
+                            sign_request_transaction,
                             near_primitives::views::TxExecutionStatus::Final,
                         ) {
                             Ok(Some(outcome_view)) => outcome_view,
@@ -574,39 +678,53 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                             Err(error) => return Err(error),
                         };
 
-                    let signed_transaction = match sign_outcome_view.status {
+                    match sign_outcome_view.status {
                         near_primitives::views::FinalExecutionStatus::SuccessValue(result) => {
                             let sign_result: mpc_sign_result::SignResult =
                                 serde_json::from_slice(&result)?;
                             let signature: near_crypto::Signature = sign_result.try_into()?;
 
-                            near_primitives::transaction::SignedTransaction::new(
-                                signature,
-                                unsigned_transaction,
-                            )
+                            if !signature.verify(
+                                original_payload_for_signing.hash().as_ref(),
+                                original_payload_for_signing.public_key(),
+                            ) {
+                                return Err(color_eyre::eyre::eyre!(
+                                    "MPC contract returned a signature that does not match the original {}",
+                                    original_payload_for_signing.kind()
+                                ));
+                            }
+
+                            let signed_payload =
+                                original_payload_for_signing.clone().into_signed(signature);
+                            tracing::info!(
+                                parent: &tracing::Span::none(),
+                                "Successfully signed original {} from <{}> to <{}> via MPC contract <{}>:{}",
+                                original_payload_for_signing.kind(),
+                                original_payload_for_signing.signer_id(),
+                                original_payload_for_signing.receiver_id(),
+                                mpc_contract_address,
+                                crate::common::indent_payload(&format!(
+                                    "\nSignature:  {}\n",
+                                    match &signed_payload {
+                                        crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(transaction) => &transaction.signature,
+                                        crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(delegate_action) => &delegate_action.signature,
+                                    }
+                                ))
+                            );
+
+                            *signed_transaction_or_signed_delegate_action = signed_payload;
                         }
                         _ => {
                             let error_msg = format!(
-                                "Failed to sign MPC transaction for <{sender_id}>\nUnexpected outcome view after sending to \"sign\" to <{contract_id}> contract."
+                                "Failed to sign MPC {} for <{}>\nUnexpected outcome view after sending to \"sign\" to <{}> contract.",
+                                original_payload_for_signing.kind(),
+                                original_payload_for_signing.signer_id(),
+                                mpc_contract_address
                             );
                             eprintln!("{error_msg}");
                             return Err(color_eyre::eyre::eyre!(error_msg));
                         }
                     };
-
-                    tracing::info!(
-                        parent: &tracing::Span::none(),
-                        "Successfully signed original transaction from <{}> to <{}> via MPC contract <{}>:{}",
-                        sender_id,
-                        receiver_id,
-                        contract_id,
-                        crate::common::indent_payload(&format!(
-                            "\nSignature:  {}\n",
-                            signed_transaction.signature,
-                        ))
-                    );
-
-                    *signed_transaction_to_replace = signed_transaction;
 
                     Ok(())
                 }
@@ -615,7 +733,7 @@ impl From<DepositContext> for crate::commands::TransactionContext {
         let on_after_sending_transaction_callback: crate::transaction_signature_options::OnAfterSendingTransactionCallback = std::sync::Arc::new({
             move |outcome_view, network_config| {
                 let global_context = global_context_for_after_send.clone();
-                let unsigned_transaction = original_transaction_for_after_send.clone();
+                let original_payload = original_payload_for_after_send.clone();
 
                 // NOTE: checking if outcome view status is not failure is not necessary, as this
                 // callback will be called only after `crate::common::print_transaction_status`,
@@ -623,7 +741,7 @@ impl From<DepositContext> for crate::commands::TransactionContext {
 
                 match outcome_view.transaction {
                     near_primitives::views::TransactionEnvelopeView::Signed(ref signed_transaction_view) => {
-                        if outcome_view.transaction_outcome.id == original_transaction_hash {
+                        if outcome_view.transaction_outcome.id == original_payload_hash_for_after_send {
                             original_on_after_sending_transaction_callback(
                                 outcome_view,
                                 network_config,
@@ -637,10 +755,12 @@ impl From<DepositContext> for crate::commands::TransactionContext {
                                                 dao_sign_with_mpc_after_send_flow(
                                                     &global_context,
                                                     network_config,
-                                                    &unsigned_transaction,
+                                                    &original_payload,
                                                     original_on_before_sending_transaction_callback_for_dao
                                                         .clone(),
                                                     original_on_after_sending_transaction_callback_for_dao
+                                                        .clone(),
+                                                    original_on_sending_delegate_action_callback_for_dao
                                                         .clone(),
                                                     suppress_function_return_value,
                                                 )?;
@@ -657,13 +777,23 @@ impl From<DepositContext> for crate::commands::TransactionContext {
         });
 
         let on_before_sending_transaction_callback: crate::transaction_signature_options::OnBeforeSendingTransactionCallback =
-            std::sync::Arc::new(move |signed_transaction, network_config| {
-                match signed_transaction {
+            std::sync::Arc::new(move |signed_transaction_or_signed_delegate_action, network_config| {
+                match signed_transaction_or_signed_delegate_action {
                     crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                         transaction,
-                    ) if transaction.get_hash() == original_transaction_hash => {
+                    ) if transaction.get_hash() == original_payload_hash_for_before_send => {
                         original_on_before_sending_transaction_callback(
-                            signed_transaction,
+                            signed_transaction_or_signed_delegate_action,
+                            network_config,
+                        )
+                    }
+                    crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(
+                        signed_delegate_action,
+                    ) if signed_delegate_action.delegate_action.get_nep461_hash()
+                        == original_payload_hash_for_before_send =>
+                    {
+                        original_on_before_sending_transaction_callback(
+                            signed_transaction_or_signed_delegate_action,
                             network_config,
                         )
                     }
@@ -682,7 +812,7 @@ impl From<DepositContext> for crate::commands::TransactionContext {
             on_before_sending_transaction_callback,
             on_after_sending_transaction_callback,
             on_sending_delegate_action_callback: item.on_sending_delegate_action_callback,
-            sign_as_delegate_action: item.sign_as_delegate_action,
+            sign_as_delegate_action: false,
             suppress_function_return_value,
         }
     }
@@ -702,17 +832,20 @@ pub fn near_key_type_to_mpc_domain_id(key_type: near_crypto::KeyType) -> u64 {
     }
 }
 
-pub fn dao_sign_with_mpc_after_send_flow(
+fn dao_sign_with_mpc_after_send_flow(
     global_context: &crate::GlobalContext,
     network_config: &crate::config::NetworkConfig,
-    unsigned_mpc_transaction: &near_primitives::transaction::Transaction,
+    mpc_payload: &MpcPayload,
     on_before_sending_transaction_callback: crate::transaction_signature_options::OnBeforeSendingTransactionCallback,
     on_after_sending_transaction_callback: crate::transaction_signature_options::OnAfterSendingTransactionCallback,
+    on_sending_delegate_action_callback: Option<
+        crate::transaction_signature_options::OnSendingDelegateActionCallback,
+    >,
     suppress_function_return_value: bool,
 ) -> color_eyre::eyre::Result<()> {
     use tracing_indicatif::suspend_tracing_indicatif;
 
-    let signed_transaction = loop {
+    let signed_payload = loop {
         let transaction_hash = match suspend_tracing_indicatif(|| {
             inquire::CustomType::new("Enter the transaction hash of the executed DAO proposal:")
                 .prompt()
@@ -730,17 +863,8 @@ pub fn dao_sign_with_mpc_after_send_flow(
             }
         };
 
-        match fetch_mpc_signature_from_dao_tx(
-            network_config,
-            transaction_hash,
-            unsigned_mpc_transaction,
-        ) {
-            Ok(signature) => {
-                break near_primitives::transaction::SignedTransaction::new(
-                    signature,
-                    unsigned_mpc_transaction.clone(),
-                );
-            }
+        match fetch_mpc_signature_from_dao_tx(network_config, transaction_hash, mpc_payload) {
+            Ok(signature) => break mpc_payload.clone().into_signed(signature),
             Err(err) => {
                 suspend_tracing_indicatif(|| {
                     eprintln!(
@@ -756,14 +880,11 @@ pub fn dao_sign_with_mpc_after_send_flow(
     let submit_context = super::SubmitContext {
         network_config: network_config.clone(),
         global_context: global_context.clone(),
-        signed_transaction_or_signed_delegate_action:
-            crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction::SignedTransaction(
-                signed_transaction
-            ),
+        signed_transaction_or_signed_delegate_action: signed_payload,
         pending_universal_bootstrap: None,
         on_before_sending_transaction_callback,
         on_after_sending_transaction_callback,
-        on_sending_delegate_action_callback: None,
+        on_sending_delegate_action_callback,
         suppress_function_return_value,
     };
 
@@ -774,7 +895,7 @@ pub fn dao_sign_with_mpc_after_send_flow(
 fn fetch_mpc_signature_from_dao_tx(
     network_config: &crate::config::NetworkConfig,
     tx_hash: near_primitives::hash::CryptoHash,
-    unsigned_mpc_transaction: &near_primitives::transaction::Transaction,
+    mpc_payload: &MpcPayload,
 ) -> color_eyre::eyre::Result<near_crypto::Signature> {
     tracing::info!(target: "near_teach_me", "Fetching executed DAO proposal ...");
 
@@ -806,20 +927,20 @@ fn fetch_mpc_signature_from_dao_tx(
 
     find_mpc_signature_in_receipts(
         &exec_outcome_view.receipts_outcome,
-        unsigned_mpc_transaction,
+        mpc_payload,
         &network_config.get_mpc_contract_account_id()?,
     )
 }
 
 /// Scans `receipts` for a successful outcome whose value is an MPC sign result that
-/// verifies as a signature of `unsigned_mpc_transaction` under its own public key.
+/// verifies as a signature of the MPC payload under its own public key.
 fn find_mpc_signature_in_receipts(
     receipts: &[near_primitives::views::ExecutionOutcomeWithIdView],
-    unsigned_mpc_transaction: &near_primitives::transaction::Transaction,
+    mpc_payload: &MpcPayload,
     mpc_contract_address: &near_primitives::types::AccountId,
 ) -> color_eyre::eyre::Result<near_crypto::Signature> {
-    let expected_hash = unsigned_mpc_transaction.get_hash_and_size().0;
-    let expected_public_key = unsigned_mpc_transaction.public_key();
+    let expected_hash = mpc_payload.hash();
+    let expected_public_key = mpc_payload.public_key();
 
     let mut candidates_found = 0usize;
 
@@ -866,8 +987,9 @@ fn find_mpc_signature_in_receipts(
     }
 
     Err(color_eyre::eyre::eyre!(
-        "Found {candidates_found} MPC sign result(s) in the receipts of this transaction, but none of them is a valid signature for the transaction prepared in this session (signer <{}>, public key <{expected_public_key}>). Make sure you entered the hash of the transaction that executed this exact DAO proposal.",
-        unsigned_mpc_transaction.signer_id(),
+        "Found {candidates_found} MPC sign result(s) in the receipts of this transaction, but none of them is a valid signature for the {} prepared in this session (signer <{}>, public key <{expected_public_key}>). Make sure you entered the hash of the transaction that executed this exact DAO proposal.",
+        mpc_payload.kind(),
+        mpc_payload.signer_id(),
     ))
 }
 
@@ -955,18 +1077,55 @@ mod tests {
         },
     };
 
-    use super::DepositContext;
+    use super::{DepositContext, MpcPayload};
     use crate::transaction_signature_options::SignedTransactionOrSignedDelegateAction;
 
     fn transaction(receiver_id: &str) -> Transaction {
+        transaction_with_public_key(
+            receiver_id,
+            near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
+        )
+    }
+
+    fn transaction_with_public_key(
+        receiver_id: &str,
+        public_key: near_crypto::PublicKey,
+    ) -> Transaction {
         Transaction::V0(TransactionV0 {
             signer_id: "signer.testnet".parse().unwrap(),
             receiver_id: receiver_id.parse().unwrap(),
-            public_key: near_crypto::PublicKey::empty(near_crypto::KeyType::ED25519),
+            public_key,
             nonce: 1,
             block_hash: CryptoHash::default(),
             actions: Vec::new(),
         })
+    }
+
+    fn deposit_context(
+        original_payload: MpcPayload,
+        sign_as_delegate_action: bool,
+    ) -> DepositContext {
+        let config = crate::config::Config::default();
+        let network_config = config.network_connection.get("testnet").unwrap().clone();
+        DepositContext {
+            admin_account_id: "admin.testnet".parse().unwrap(),
+            mpc_contract_address: "mpc.testnet".parse().unwrap(),
+            gas: crate::common::NearGas::from_tgas(15),
+            deposit: crate::types::near_token::NearToken::from_yoctonear(1),
+            original_payload,
+            mpc_sign_request_serialized: Vec::new(),
+            global_context: crate::GlobalContext {
+                config,
+                offline: false,
+                verbosity: crate::Verbosity::Quiet,
+            },
+            network_config,
+            on_before_sending_transaction_callback: Arc::new(|_, _| Ok(String::new())),
+            on_after_sending_transaction_callback: Arc::new(|_, _| Ok(())),
+            suppress_function_return_value: false,
+            on_sending_delegate_action_callback: None,
+            sign_as_delegate_action,
+        }
     }
 
     fn outcome_view(transaction_outcome_id: CryptoHash) -> FinalExecutionOutcomeView {
@@ -1007,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn callbacks_only_run_for_the_original_transaction_and_preserve_suppression() {
+    fn callbacks_only_run_for_the_original_payload_and_preserve_suppression() {
         let original_transaction = transaction("receiver.testnet");
         let original_transaction_hash = original_transaction.get_hash_and_size().0;
         let other_transaction = transaction("other.testnet");
@@ -1036,12 +1195,12 @@ mod tests {
             verbosity: crate::Verbosity::Quiet,
         };
 
-        let deposit_context = DepositContext {
+        let context = DepositContext {
             admin_account_id: "admin.testnet".parse().unwrap(),
             mpc_contract_address: "v1.signer-prod.testnet".parse().unwrap(),
             gas: crate::common::NearGas::from_tgas(15),
             deposit: crate::types::near_token::NearToken::from_yoctonear(1),
-            original_payload_transaction: original_transaction.clone(),
+            original_payload: MpcPayload::Transaction(original_transaction.clone()),
             mpc_sign_request_serialized: Vec::new(),
             global_context,
             network_config,
@@ -1051,7 +1210,7 @@ mod tests {
             on_sending_delegate_action_callback: None,
             sign_as_delegate_action: false,
         };
-        let transaction_context: crate::commands::TransactionContext = deposit_context.into();
+        let transaction_context: crate::commands::TransactionContext = context.into();
 
         let original_signed_transaction = near_primitives::transaction::SignedTransaction::new(
             near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
@@ -1099,5 +1258,204 @@ mod tests {
         .unwrap();
         assert_eq!(after_calls.load(Ordering::SeqCst), 1);
         assert!(transaction_context.suppress_function_return_value);
+
+        let delegate_action =
+            crate::transaction_signature_options::delegate_action_from_transaction(
+                transaction("delegate-receiver.testnet"),
+                100,
+            )
+            .unwrap();
+        let delegate_calls = Arc::new(AtomicUsize::new(0));
+        let delegate_calls_for_callback = delegate_calls.clone();
+        let mut delegate_deposit_context =
+            deposit_context(MpcPayload::DelegateAction(delegate_action.clone()), true);
+        delegate_deposit_context.on_before_sending_transaction_callback = Arc::new(move |_, _| {
+            delegate_calls_for_callback.fetch_add(1, Ordering::SeqCst);
+            Ok("delegate".to_string())
+        });
+        let delegate_context: crate::commands::TransactionContext = delegate_deposit_context.into();
+        let signed_delegate_action = SignedTransactionOrSignedDelegateAction::SignedDelegateAction(
+            near_primitives::action::delegate::SignedDelegateAction {
+                delegate_action: delegate_action.clone(),
+                signature: near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
+            },
+        );
+        assert_eq!(
+            (delegate_context.on_before_sending_transaction_callback)(
+                &signed_delegate_action,
+                &delegate_context.network_config,
+            )
+            .unwrap(),
+            "delegate"
+        );
+        assert_eq!(delegate_calls.load(Ordering::SeqCst), 1);
+
+        let other_delegate_action =
+            crate::transaction_signature_options::delegate_action_from_transaction(
+                transaction("other-delegate-receiver.testnet"),
+                100,
+            )
+            .unwrap();
+        let signed_other_delegate_action =
+            SignedTransactionOrSignedDelegateAction::SignedDelegateAction(
+                near_primitives::action::delegate::SignedDelegateAction {
+                    delegate_action: other_delegate_action,
+                    signature: near_crypto::Signature::empty(near_crypto::KeyType::ED25519),
+                },
+            );
+        assert_eq!(
+            (delegate_context.on_before_sending_transaction_callback)(
+                &signed_other_delegate_action,
+                &delegate_context.network_config,
+            )
+            .unwrap(),
+            ""
+        );
+        assert_eq!(delegate_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn mpc_sign_context_keeps_the_admin_call_as_a_regular_transaction() {
+        let original_payload = MpcPayload::DelegateAction(
+            crate::transaction_signature_options::delegate_action_from_transaction(
+                transaction("receiver.testnet"),
+                100,
+            )
+            .unwrap(),
+        );
+        let transaction_context: crate::commands::TransactionContext =
+            deposit_context(original_payload, true).into();
+
+        assert!(!transaction_context.sign_as_delegate_action);
+        assert_eq!(
+            transaction_context
+                .prepopulated_transaction
+                .receiver_id
+                .as_str(),
+            "mpc.testnet"
+        );
+        assert!(matches!(
+            transaction_context.prepopulated_transaction.actions.first(),
+            Some(near_primitives::transaction::Action::FunctionCall(function_call))
+                if function_call.method_name == "sign"
+        ));
+    }
+
+    #[test]
+    fn delegate_action_signatures_use_the_mpc_payload_hash() {
+        let secret_key =
+            near_crypto::SecretKey::from_seed(near_crypto::KeyType::ED25519, "delegate-payload");
+        let public_key = secret_key.public_key();
+        let signed_delegate_action =
+            crate::transaction_signature_options::get_signed_delegate_action(
+                transaction_with_public_key("receiver.testnet", public_key.clone()),
+                &public_key,
+                secret_key,
+                100,
+            )
+            .unwrap();
+        let payload = MpcPayload::DelegateAction(signed_delegate_action.delegate_action.clone());
+
+        assert_eq!(
+            payload.hash(),
+            signed_delegate_action.delegate_action.get_nep461_hash()
+        );
+        assert!(
+            signed_delegate_action
+                .signature
+                .verify(payload.hash().as_ref(), payload.public_key())
+        );
+    }
+
+    fn receipt_with_signature(
+        signature: near_crypto::Signature,
+        executor_id: &near_primitives::types::AccountId,
+    ) -> ExecutionOutcomeWithIdView {
+        let near_crypto::Signature::ED25519(signature) = signature else {
+            unreachable!("the test signs with an ed25519 key")
+        };
+        let sign_result = serde_json::to_vec(&serde_json::json!({
+            "scheme": "ED25519",
+            "signature": signature.to_bytes().to_vec()
+        }))
+        .unwrap();
+        ExecutionOutcomeWithIdView {
+            proof: Vec::new(),
+            block_hash: CryptoHash::default(),
+            id: CryptoHash::default(),
+            outcome: ExecutionOutcomeView {
+                logs: Vec::new(),
+                receipt_ids: Vec::new(),
+                gas_burnt: near_primitives::types::Gas::ZERO,
+                tokens_burnt: crate::types::near_token::NearToken::from_yoctonear(0).into(),
+                executor_id: executor_id.clone(),
+                status: ExecutionStatusView::SuccessValue(sign_result),
+                metadata: ExecutionMetadataView {
+                    version: 1,
+                    gas_profile: None,
+                    contracts: None,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn receipt_signatures_are_checked_against_the_payload_type_and_hash() {
+        let secret_key =
+            near_crypto::SecretKey::from_seed(near_crypto::KeyType::ED25519, "receipt-payload");
+        let public_key = secret_key.public_key();
+        let transaction_payload = MpcPayload::Transaction(transaction_with_public_key(
+            "receiver.testnet",
+            public_key.clone(),
+        ));
+        let signed_delegate_action =
+            crate::transaction_signature_options::get_signed_delegate_action(
+                transaction_with_public_key("receiver.testnet", public_key),
+                &secret_key.public_key(),
+                secret_key.clone(),
+                100,
+            )
+            .unwrap();
+        let delegate_payload =
+            MpcPayload::DelegateAction(signed_delegate_action.delegate_action.clone());
+        let transaction_signature = secret_key.sign(transaction_payload.hash().as_ref());
+        let delegate_signature = secret_key.sign(delegate_payload.hash().as_ref());
+        let mpc_contract_address = "mpc.testnet".parse().unwrap();
+        let transaction_receipt =
+            receipt_with_signature(transaction_signature, &mpc_contract_address);
+        let delegate_receipt = receipt_with_signature(delegate_signature, &mpc_contract_address);
+
+        assert!(
+            super::find_mpc_signature_in_receipts(
+                &[transaction_receipt.clone()],
+                &transaction_payload,
+                &mpc_contract_address,
+            )
+            .is_ok()
+        );
+        assert!(
+            super::find_mpc_signature_in_receipts(
+                &[transaction_receipt],
+                &delegate_payload,
+                &mpc_contract_address,
+            )
+            .is_err()
+        );
+        assert!(
+            super::find_mpc_signature_in_receipts(
+                &[delegate_receipt.clone()],
+                &delegate_payload,
+                &mpc_contract_address,
+            )
+            .is_ok()
+        );
+        assert!(
+            super::find_mpc_signature_in_receipts(
+                &[delegate_receipt],
+                &transaction_payload,
+                &mpc_contract_address,
+            )
+            .is_err()
+        );
     }
 }

@@ -317,7 +317,7 @@ fn finalize_signed_payload(
     let signature = request
         .private_key
         .sign(unsigned_transaction.get_hash_and_size().0.as_ref());
-    let mut signed_transaction = near_primitives::transaction::SignedTransaction::new(
+    let signed_transaction = near_primitives::transaction::SignedTransaction::new(
         signature.clone(),
         unsigned_transaction,
     );
@@ -331,9 +331,14 @@ fn finalize_signed_payload(
         ))
     );
 
-    (request.on_after_signing_callback)(&mut signed_transaction, request.network_config)?;
+    let mut signed_transaction_or_signed_delegate_action =
+        super::SignedTransactionOrSignedDelegateAction::from(signed_transaction);
+    (request.on_after_signing_callback)(
+        &mut signed_transaction_or_signed_delegate_action,
+        request.network_config,
+    )?;
 
-    Ok(signed_transaction.into())
+    Ok(signed_transaction_or_signed_delegate_action)
 }
 
 pub fn sign_transaction_with_software_key(
