@@ -93,6 +93,7 @@ impl SendContext {
         )
         .map_err(color_eyre::Report::msg)?;
 
+        let mut relayer_result = Ok(());
         match signed_transaction_or_signed_delegate_action {
             super::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction,
@@ -134,25 +135,15 @@ impl SendContext {
                 .meta_transaction_relayer_url
                 .is_some() =>
             {
-                match sending_delegate_action(
+                // Returned after the storage message below, which says where a new key was saved.
+                relayer_result = sending_delegate_action(
                     signed_delegate_action,
                     previous_context.network_config
                         .meta_transaction_relayer_url
                         .expect("Internal error: Meta-transaction relayer URL must be Some() at this point"),
-                ){
-                    Ok(relayer_response) => {
-                        if relayer_response.status().is_success() {
-                            let response_text = relayer_response.text().map_err(color_eyre::Report::msg)?;
-                            eprintln!("\nRelayer Response text: {response_text}");
-                        } else {
-                            eprintln!(
-                                "\nRequest failed with status code: {}",
-                                relayer_response.status()
-                            );
-                        }
-                    }
-                    Err(report) => return Err(color_eyre::Report::msg(report)),
-                };
+                )
+                .map_err(|report| color_eyre::Report::msg(report))
+                .and_then(print_relayer_response);
             }
             super::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(..) => {
                 // Fallback to `display` command when `meta_transaction_relayer_url` is not configured.
@@ -181,8 +172,25 @@ impl SendContext {
             tracing_indicatif::suspend_tracing_indicatif(|| eprintln!("{storage_message}"));
         }
 
-        Ok(Self)
+        relayer_result.map(|()| Self)
     }
+}
+
+fn print_relayer_response(
+    relayer_response: reqwest::blocking::Response,
+) -> color_eyre::eyre::Result<()> {
+    let status = relayer_response.status();
+    if status.is_success() {
+        let response_text = relayer_response.text().map_err(color_eyre::Report::msg)?;
+        eprintln!("\nRelayer Response text: {response_text}");
+        return Ok(());
+    }
+    let response_text = relayer_response
+        .text()
+        .unwrap_or_else(|err| format!("<failed to read the response: {err}>"));
+    Err(color_eyre::eyre::eyre!(
+        "The relayer request failed with status code: {status}\nRelayer Response text: {response_text}"
+    ))
 }
 
 #[tracing::instrument(name = "Broadcasting transaction via RPC", skip_all)]
