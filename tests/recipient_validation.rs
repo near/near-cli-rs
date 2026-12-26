@@ -17,13 +17,28 @@ struct Fixture {
     home: tempfile::TempDir,
     proxy: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    rpc_address: std::net::SocketAddr,
     stop: mpsc::Sender<()>,
     server: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Fixture {
     fn new(receiver_exists: bool) -> Self {
-        Self::with_scripted_receiver_statuses(receiver_exists, [])
+        Self::new_with_decimals(receiver_exists, 18, 6)
+    }
+
+    fn new_with_decimals(
+        receiver_exists: bool,
+        mainnet_decimals: u8,
+        testnet_decimals: u8,
+    ) -> Self {
+        Self::with_receiver_config(
+            receiver_exists,
+            [],
+            None,
+            mainnet_decimals,
+            testnet_decimals,
+        )
     }
 
     fn with_scripted_receiver_statuses(
@@ -58,6 +73,16 @@ impl Fixture {
         responses: impl IntoIterator<Item = ScriptedReceiverResponse>,
         hang_on_lookup: Option<usize>,
     ) -> Self {
+        Self::with_receiver_config(receiver_exists, responses, hang_on_lookup, 18, 6)
+    }
+
+    fn with_receiver_config(
+        receiver_exists: bool,
+        responses: impl IntoIterator<Item = ScriptedReceiverResponse>,
+        hang_on_lookup: Option<usize>,
+        mainnet_decimals: u8,
+        testnet_decimals: u8,
+    ) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -90,6 +115,11 @@ impl Fixture {
                     }
                     continue;
                 }
+                let request_path = request_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_owned();
                 let mut length = 0;
                 loop {
                     let mut line = String::new();
@@ -105,8 +135,12 @@ impl Fixture {
                 }
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let request: Value = serde_json::from_slice(&body).unwrap();
+                let mut request: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(request["method"], "query", "unexpected RPC: {request}");
+                request
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("_path".to_owned(), json!(request_path));
                 let params = &request["params"];
                 let is_receiver_lookup = params["request_type"] == "view_account"
                     && params["account_id"] == "receiver.near";
@@ -177,7 +211,16 @@ impl Fixture {
                     }}),
                     "call_function" => {
                         let result = match params["method_name"].as_str().unwrap() {
-                            "ft_metadata" => json!({"symbol": "TEST", "decimals": 0}),
+                            "ft_metadata" => json!({
+                                "symbol": "TEST",
+                                "decimals": if request_path == "/mainnet/" {
+                                    mainnet_decimals
+                                } else if request_path == "/testnet/" {
+                                    testnet_decimals
+                                } else {
+                                    0
+                                }
+                            }),
                             "storage_balance_of" => json!({"total": "1", "available": "0"}),
                             method => panic!("unexpected view method: {method}"),
                         };
@@ -227,6 +270,7 @@ impl Fixture {
             home,
             proxy: format!("http://{address}"),
             requests,
+            rpc_address: address,
             stop,
             server: Some(server),
         }
@@ -242,6 +286,45 @@ impl Fixture {
                     && request["params"]["account_id"] == "receiver.near"
             })
             .count()
+    }
+
+    fn new_cross_network(mainnet_decimals: u8, testnet_decimals: u8) -> Self {
+        let fixture = Self::new_with_decimals(true, mainnet_decimals, testnet_decimals);
+        let mut config = Config {
+            credentials_home_dir: fixture.home.path().join("credentials"),
+            ..Config::default()
+        };
+        let mut mainnet = config.network_connection.remove("mainnet").unwrap();
+        let mut testnet = config.network_connection.remove("testnet").unwrap();
+        mainnet.rpc_url = format!("http://{}/mainnet/", fixture.rpc_address)
+            .parse()
+            .unwrap();
+        testnet.rpc_url = format!("http://{}/testnet/", fixture.rpc_address)
+            .parse()
+            .unwrap();
+        mainnet.rpc_api_key = None;
+        testnet.rpc_api_key = None;
+        config.network_connection.clear();
+        config
+            .network_connection
+            .insert("mainnet".to_owned(), mainnet);
+        config
+            .network_connection
+            .insert("testnet".to_owned(), testnet);
+        let config_dir = if cfg!(target_os = "macos") {
+            fixture
+                .home
+                .path()
+                .join("Library/Application Support/near-cli")
+        } else {
+            fixture.home.path().join("near-cli")
+        };
+        std::fs::write(
+            config_dir.join("config.toml"),
+            toml::to_string(&config.into_latest_version()).unwrap(),
+        )
+        .unwrap();
+        fixture
     }
 
     fn run(
@@ -262,6 +345,46 @@ impl Fixture {
         offline: bool,
         quiet: bool,
         piped: bool,
+        teach_me: bool,
+    ) -> Output {
+        self.run_with_options(
+            transfer, receiver, "1 TEST", offline, quiet, piped, "mainnet", teach_me,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_network(
+        &self,
+        transfer: &str,
+        receiver: &str,
+        ft_amount: &str,
+        offline: bool,
+        quiet: bool,
+        piped: bool,
+        network_name: &str,
+    ) -> Output {
+        self.run_with_options(
+            transfer,
+            receiver,
+            ft_amount,
+            offline,
+            quiet,
+            piped,
+            network_name,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_with_options(
+        &self,
+        transfer: &str,
+        receiver: &str,
+        ft_amount: &str,
+        offline: bool,
+        quiet: bool,
+        piped: bool,
+        network_name: &str,
         teach_me: bool,
     ) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_near"));
@@ -293,7 +416,7 @@ impl Fixture {
                 command.args([receiver, "1 NEAR"]);
             }
             "send-ft" | "send-ft-call" => {
-                command.args(["ft.near", receiver, "1 TEST", "memo", ""]);
+                command.args(["ft.near", receiver, ft_amount, "memo", ""]);
                 if transfer == "send-ft-call" {
                     command.args(["msg-args", "{}"]);
                 }
@@ -305,7 +428,7 @@ impl Fixture {
         }
         command.args([
             "network-config",
-            "mainnet",
+            network_name,
             "sign-later",
             "--signer-public-key",
             "ed25519:6E8sCci9badyRkXb3JoRpBj5p8C6Tw41ELDZoiihKEtp",
@@ -520,6 +643,95 @@ fn assert_prepared_unsigned_send_near(output: &Output) {
             assert_eq!(action.deposit, near_token::NearToken::from_near(1));
         }
         actions => panic!("unexpected send-near actions: {actions:?}"),
+    }
+}
+
+#[test]
+fn ft_transfers_use_selected_network_token_decimals() {
+    for (mainnet_decimals, testnet_decimals, ft_amount, expected_amount) in [
+        (18, 6, "1 TEST", "1000000"),
+        (6, 18, "0.0000001 TEST", "100000000000"),
+    ] {
+        let mut observed_amounts = Vec::new();
+        let mut testnet_metadata_requests = Vec::new();
+        for (transfer, method_name) in [
+            ("send-ft", "ft_transfer"),
+            ("send-ft-call", "ft_transfer_call"),
+        ] {
+            let fixture = Fixture::new_cross_network(mainnet_decimals, testnet_decimals);
+            let output = fixture.run_network(
+                transfer,
+                "receiver.testnet",
+                ft_amount,
+                false,
+                false,
+                false,
+                "testnet",
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "{transfer} ({ft_amount}): {stderr}"
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let encoded = stdout
+                .split("Unsigned transaction (serialized as base64):\n")
+                .nth(1)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap();
+            let transaction = encoded
+                .parse::<near_cli_rs::types::transaction::TransactionAsBase64>()
+                .unwrap()
+                .inner;
+            let action = transaction
+                .actions
+                .iter()
+                .find_map(|action| match action {
+                    near_primitives::transaction::Action::FunctionCall(action)
+                        if action.method_name.starts_with("ft_transfer") =>
+                    {
+                        Some(action)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{transfer}: expected an FT transfer action"));
+            assert_eq!(action.method_name, method_name, "{transfer}");
+            let args: Value = serde_json::from_slice(&action.args).unwrap();
+            observed_amounts.push((transfer, args["amount"].clone()));
+
+            let requests = fixture.requests.lock().unwrap();
+            assert!(requests.iter().any(|request| {
+                request["_path"] == "/mainnet/" && request["params"]["method_name"] == "ft_metadata"
+            }));
+            testnet_metadata_requests.push((
+                transfer,
+                requests.iter().any(|request| {
+                    request["_path"] == "/testnet/"
+                        && request["params"]["method_name"] == "ft_metadata"
+                }),
+            ));
+        }
+        assert_eq!(
+            observed_amounts,
+            vec![
+                ("send-ft", json!(expected_amount)),
+                ("send-ft-call", json!(expected_amount)),
+            ]
+        );
+        assert!(
+            testnet_metadata_requests
+                .iter()
+                .all(|(_, queried)| *queried),
+            "testnet FT metadata was not queried for: {}",
+            testnet_metadata_requests
+                .iter()
+                .filter(|(_, queried)| !queried)
+                .map(|(transfer, _)| *transfer)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
 }
 

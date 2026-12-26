@@ -4,7 +4,6 @@ use std::str::FromStr;
 
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use inquire::{CustomType, Select};
-use near_primitives::transaction::TransactionV0;
 
 use crate::common::JsonRpcClientExt;
 use crate::common::RpcQueryResponseExt;
@@ -36,19 +35,7 @@ pub struct SignLegacyKeychain {
 }
 
 #[derive(Clone)]
-pub struct SignLegacyKeychainContext {
-    pub(crate) network_config: crate::config::NetworkConfig,
-    pub(crate) global_context: crate::GlobalContext,
-    pub(crate) signed_transaction_or_signed_delegate_action:
-        super::SignedTransactionOrSignedDelegateAction,
-    pub(crate) on_before_sending_transaction_callback:
-        crate::transaction_signature_options::OnBeforeSendingTransactionCallback,
-    pub(crate) on_after_sending_transaction_callback:
-        crate::transaction_signature_options::OnAfterSendingTransactionCallback,
-    pub(crate) on_sending_delegate_action_callback:
-        Option<crate::transaction_signature_options::OnSendingDelegateActionCallback>,
-    pub(crate) suppress_function_return_value: bool,
-}
+pub struct SignLegacyKeychainContext(pub(crate) super::SubmitContext);
 
 impl SignLegacyKeychainContext {
     #[tracing::instrument(
@@ -75,6 +62,10 @@ impl SignLegacyKeychainContext {
             .join(&network_config.network_name);
         let signer_keychain_folder =
             keychain_folder.join(previous_context.prepopulated_transaction.signer_id.as_str());
+        let fallback_account_file = keychain_folder.join(format!(
+            "{}.json",
+            previous_context.prepopulated_transaction.signer_id
+        ));
         let signer_access_key_file_path: std::path::PathBuf = {
             if previous_context.global_context.offline {
                 let signer_public_key = scope.signer_public_key.as_ref().wrap_err(
@@ -83,55 +74,70 @@ impl SignLegacyKeychainContext {
                 let keychain_key_id = signer_public_key.to_string();
                 signer_keychain_folder.join(format!("{}.json", keychain_key_id.replace(':', "_")))
             } else if signer_keychain_folder.exists() {
-                let full_access_key_filenames = network_config
+                match network_config
                     .json_rpc_client()
                     .blocking_call_view_access_key_list(
                         &previous_context.prepopulated_transaction.signer_id,
                         near_primitives::types::Finality::Final.into(),
-                    )
-                    .wrap_err_with(|| {
-                        format!(
-                            "Failed to fetch access KeyList for {}",
-                            previous_context.prepopulated_transaction.signer_id
-                        )
-                    })?
-                    .access_key_list_view()?
-                    .keys
-                    .iter()
-                    .filter(|access_key_info| {
-                        if want_gas_key {
-                            super::is_gas_key_permission(&access_key_info.access_key.permission)
-                        } else {
-                            matches!(
-                                access_key_info.access_key.permission,
-                                near_primitives::views::AccessKeyPermissionView::FullAccess
-                            )
-                        }
-                    })
-                    .map(|access_key_info| {
-                        format!(
-                            "{}.json",
-                            access_key_info.public_key.to_string().replace(":", "_")
-                        )
-                        .into()
-                    })
-                    .collect::<std::collections::HashSet<std::ffi::OsString>>();
+                    ) {
+                    Ok(rpc_response) => {
+                        let full_access_key_filenames = rpc_response
+                            .access_key_list_view()?
+                            .keys
+                            .iter()
+                            .filter(|access_key_info| {
+                                if want_gas_key {
+                                    super::is_gas_key_permission(
+                                        &access_key_info.access_key.permission,
+                                    )
+                                } else {
+                                    matches!(
+                                        access_key_info.access_key.permission,
+                                        near_primitives::views::AccessKeyPermissionView::FullAccess
+                                    )
+                                }
+                            })
+                            .map(|access_key_info| {
+                                format!(
+                                    "{}.json",
+                                    access_key_info.public_key.to_string().replace(":", "_")
+                                )
+                                .into()
+                            })
+                            .collect::<std::collections::HashSet<std::ffi::OsString>>();
 
-                signer_keychain_folder
-                    .read_dir()
-                    .wrap_err("There are no access keys found in the keychain for the signer account. Import an access key for an account before signing transactions with keychain.")?
-                    .filter_map(Result::ok)
-                    .find(|entry| full_access_key_filenames.contains(&entry.file_name()))
-                    .map(|signer_access_key| signer_access_key.path())
-                    .unwrap_or_else(|| keychain_folder.join(format!(
-                        "{}.json",
-                        previous_context.prepopulated_transaction.signer_id
-                    )))
+                        signer_keychain_folder
+                            .read_dir()
+                            .wrap_err("There are no access keys found in the keychain for the signer account. Import an access key for an account before signing transactions with keychain.")?
+                            .filter_map(Result::ok)
+                            .find(|entry| full_access_key_filenames.contains(&entry.file_name()))
+                            .map(|signer_access_key| signer_access_key.path())
+                            .unwrap_or_else(|| fallback_account_file.clone())
+                    }
+                    Err(err)
+                        if super::universal_bootstrap::is_universal_uninitialized_rpc_error(
+                            &previous_context.prepopulated_transaction.signer_id,
+                            &err,
+                        ) =>
+                    {
+                        super::universal_bootstrap::find_matching_universal_key_file(
+                            &signer_keychain_folder,
+                            &fallback_account_file,
+                            &previous_context.prepopulated_transaction.signer_id,
+                        )
+                        .unwrap_or_else(|| fallback_account_file.clone())
+                    }
+                    Err(err) => {
+                        return Err(err).wrap_err_with(|| {
+                            format!(
+                                "Failed to fetch access KeyList for {}",
+                                previous_context.prepopulated_transaction.signer_id
+                            )
+                        });
+                    }
+                }
             } else {
-                keychain_folder.join(format!(
-                    "{}.json",
-                    previous_context.prepopulated_transaction.signer_id
-                ))
+                fallback_account_file
             }
         };
         let signer_access_key_json =
@@ -150,130 +156,26 @@ impl SignLegacyKeychainContext {
                 )
             })?;
 
-        let nonce_index = scope
-            .nonce_index
-            .map(super::nonce_index_from_cli)
-            .transpose()?;
-
-        let (nonce_resolution, block_hash, block_height) =
-            if previous_context.global_context.offline {
-                (
-                    super::resolve_offline_nonce(
-                        scope
-                            .nonce
-                            .wrap_err("Nonce is required to sign a transaction in offline mode")?,
-                        nonce_index,
-                    ),
-                    scope
-                        .block_hash
-                        .wrap_err("Block Hash is required to sign a transaction in offline mode")?
-                        .0,
-                    scope.block_height.wrap_err(
-                        "Block Height is required to sign a transaction in offline mode",
-                    )?,
-                )
-            } else {
-                super::resolve_online_nonce(
-                    &network_config.json_rpc_client(),
-                    &previous_context.prepopulated_transaction.signer_id,
-                    &signer_access_key.public_key,
-                    nonce_index,
-                    &network_config.network_name,
-                )?
-            };
-
-        let mut unsigned_transaction = TransactionV0 {
-            public_key: signer_access_key.public_key.clone(),
-            block_hash,
-            nonce: nonce_resolution.nonce(),
-            signer_id: previous_context.prepopulated_transaction.signer_id,
-            receiver_id: previous_context.prepopulated_transaction.receiver_id,
-            actions: previous_context.prepopulated_transaction.actions,
-        };
-
-        (previous_context.on_before_signing_callback)(&mut unsigned_transaction, &network_config)?;
-
-        let unsigned_transaction =
-            super::build_unsigned_transaction(unsigned_transaction, nonce_resolution);
-
-        if previous_context.sign_as_delegate_action {
-            let max_block_height = block_height
-                + scope
-                    .meta_transaction_valid_for
-                    .unwrap_or(super::META_TRANSACTION_VALID_FOR_DEFAULT);
-
-            let signed_delegate_action = super::get_signed_delegate_action(
-                unsigned_transaction,
-                &signer_access_key.public_key,
-                signer_access_key.private_key,
-                max_block_height,
-            )?;
-
-            return Ok(Self {
-                network_config: previous_context.network_config,
-                global_context: previous_context.global_context,
-                signed_transaction_or_signed_delegate_action: signed_delegate_action.into(),
-                on_before_sending_transaction_callback: previous_context
-                    .on_before_sending_transaction_callback,
-                on_after_sending_transaction_callback: previous_context
-                    .on_after_sending_transaction_callback,
-                on_sending_delegate_action_callback: previous_context
-                    .on_sending_delegate_action_callback,
-                suppress_function_return_value: previous_context.suppress_function_return_value,
-            });
-        }
-
-        let signature = signer_access_key
-            .private_key
-            .sign(unsigned_transaction.get_hash_and_size().0.as_ref());
-
-        let mut signed_transaction = near_primitives::transaction::SignedTransaction::new(
-            signature.clone(),
-            unsigned_transaction,
-        );
-
-        tracing::info!(
-            parent: &tracing::Span::none(),
-            "Your transaction was signed successfully.{}",
-            crate::common::indent_payload(&format!(
-                "\nPublic key: {}\nSignature:  {}\n ",
+        Ok(Self(
+            super::universal_bootstrap::sign_transaction_with_software_key(
+                previous_context,
                 signer_access_key.public_key,
-                signature
-            ))
-        );
-
-        (previous_context.on_after_signing_callback)(
-            &mut signed_transaction,
-            &previous_context.network_config,
-        )?;
-
-        Ok(Self {
-            network_config: previous_context.network_config,
-            global_context: previous_context.global_context,
-            signed_transaction_or_signed_delegate_action: signed_transaction.into(),
-            on_before_sending_transaction_callback: previous_context
-                .on_before_sending_transaction_callback,
-            on_after_sending_transaction_callback: previous_context
-                .on_after_sending_transaction_callback,
-            on_sending_delegate_action_callback: previous_context
-                .on_sending_delegate_action_callback,
-            suppress_function_return_value: previous_context.suppress_function_return_value,
-        })
+                signer_access_key.private_key,
+                super::universal_bootstrap::OfflineSignParams {
+                    nonce: scope.nonce,
+                    block_hash: scope.block_hash,
+                    block_height: scope.block_height,
+                    nonce_index: scope.nonce_index,
+                    meta_transaction_valid_for: scope.meta_transaction_valid_for,
+                },
+            )?,
+        ))
     }
 }
 
 impl From<SignLegacyKeychainContext> for super::SubmitContext {
     fn from(item: SignLegacyKeychainContext) -> Self {
-        Self {
-            network_config: item.network_config,
-            global_context: item.global_context,
-            signed_transaction_or_signed_delegate_action: item
-                .signed_transaction_or_signed_delegate_action,
-            on_before_sending_transaction_callback: item.on_before_sending_transaction_callback,
-            on_after_sending_transaction_callback: item.on_after_sending_transaction_callback,
-            on_sending_delegate_action_callback: item.on_sending_delegate_action_callback,
-            suppress_function_return_value: item.suppress_function_return_value,
-        }
+        item.0
     }
 }
 
