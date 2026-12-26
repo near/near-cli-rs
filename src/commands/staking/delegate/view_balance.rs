@@ -92,6 +92,7 @@ fn calculation_delegated_stake_balance(
     let withdrawal_availability_message =
         match is_account_unstaked_balance_available_for_withdrawal(
             network_config,
+            block_reference,
             validator_account_id,
             account_id,
         )? {
@@ -105,15 +106,15 @@ fn calculation_delegated_stake_balance(
     let mut info_str = String::new();
     info_str.push_str(&format!(
         "\n      Staked balance:     {:>38}",
-        near_token::NearToken::from_yoctonear(user_staked_balance).to_string()
+        near_token::NearToken::from_yoctonear(user_staked_balance).exact_amount_display()
     ));
     info_str.push_str(&format!(
         "\n      Unstaked balance:   {:>38} {withdrawal_availability_message}",
-        near_token::NearToken::from_yoctonear(user_unstaked_balance).to_string()
+        near_token::NearToken::from_yoctonear(user_unstaked_balance).exact_amount_display()
     ));
     info_str.push_str(&format!(
         "\n      Total balance:      {:>38}",
-        near_token::NearToken::from_yoctonear(user_total_balance).to_string()
+        near_token::NearToken::from_yoctonear(user_total_balance).exact_amount_display()
     ));
     tracing_indicatif::suspend_tracing_indicatif(|| {
         println!(
@@ -216,6 +217,7 @@ pub fn get_user_total_balance(
 )]
 pub fn is_account_unstaked_balance_available_for_withdrawal(
     network_config: &crate::config::NetworkConfig,
+    block_reference: &near_primitives::types::BlockReference,
     validator_account_id: &near_primitives::types::AccountId,
     account_id: &near_primitives::types::AccountId,
 ) -> color_eyre::eyre::Result<bool> {
@@ -228,9 +230,7 @@ pub fn is_account_unstaked_balance_available_for_withdrawal(
             serde_json::to_vec(&serde_json::json!({
                 "account_id": account_id.to_string(),
             }))?,
-            near_primitives::types::BlockReference::Finality(
-                near_primitives::types::Finality::Final,
-            ),
+            block_reference.clone(),
         )
         .wrap_err_with(||{
             format!("Failed to fetch query for view method: 'is_account_unstaked_balance_available' (contract <{}> on network <{}>)",

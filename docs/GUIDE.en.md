@@ -1996,9 +1996,9 @@ near staking \
 
 ```txt
  INFO Delegated stake balance with validator <aurora.pool.f863973.m0> by <volodymyr.testnet>:
- |          Staked balance:                                 10.07 NEAR
- |          Unstaked balance:                              139.98 NEAR (available for withdrawal)
- |          Total balance:                                 150.04 NEAR
+ |          Staked balance:                                     0 NEAR
+ |          Unstaked balance:        146.054538923281219676367828 NEAR (available for withdrawal)
+ |          Total balance:           146.054538923281219676367828 NEAR
 ```
 </details>
 
