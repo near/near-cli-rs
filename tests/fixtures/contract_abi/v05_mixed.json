@@ -1,17 +1,32 @@
 {
   "schema_version": "0.5.0",
   "metadata": {
-    "name": "synthetic-abi-fixture",
-    "version": "0.0.0",
+    "name": "whole-body-fixture",
+    "version": "0.1.0",
     "build": {
-      "compiler": "synthetic",
-      "builder": "synthetic"
+      "compiler": "rustc 1.98.0",
+      "builder": "cargo-near cargo-near-build 0.11.5"
     }
   },
   "body": {
     "functions": [
       {
+        "name": "contract_source_metadata",
+        "kind": "view"
+      },
+      {
+        "name": "execute",
+        "kind": "call",
+        "params": {
+          "serialization_type": "json",
+          "body_schema": {
+            "$ref": "#/definitions/Request"
+          }
+        }
+      },
+      {
         "name": "get_greeting",
+        "doc": " Returns the current greeting.",
         "kind": "view",
         "result": {
           "serialization_type": "json",
@@ -33,16 +48,6 @@
               }
             }
           ]
-        }
-      },
-      {
-        "name": "execute",
-        "kind": "call",
-        "params": {
-          "serialization_type": "json",
-          "body_schema": {
-            "$ref": "#/definitions/Request"
-          }
         }
       }
     ],

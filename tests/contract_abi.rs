@@ -191,6 +191,7 @@ fn download_abi(abi_json: &[u8], target: impl FnOnce(&Path) -> PathBuf) -> (Outp
     (output, saved)
 }
 
+#[cfg(feature = "inspect_contract")]
 fn inspect(abi_json: &[u8]) -> (String, Output) {
     let rpc = RpcFixture::new(abi_json);
     let home = tempfile::tempdir().unwrap();
@@ -248,6 +249,7 @@ fn download_abi_rejects_invalid_json_and_keeps_existing_file() {
     assert_eq!(saved, b"existing");
 }
 
+#[cfg(feature = "inspect_contract")]
 #[test]
 fn inspect_shows_abi_0_4_as_before() {
     let (stdout, _) = inspect(&fixture("v04.min.json"));
@@ -270,6 +272,7 @@ fn inspect_shows_abi_0_4_as_before() {
     }
 }
 
+#[cfg(feature = "inspect_contract")]
 #[test]
 fn inspect_shows_whole_body_input_of_unknown_schema_version() {
     let (stdout, _) = inspect(&fixture("v05_mixed.min.json"));
@@ -293,6 +296,7 @@ fn inspect_shows_whole_body_input_of_unknown_schema_version() {
     );
 }
 
+#[cfg(feature = "inspect_contract")]
 #[test]
 fn inspect_explains_why_it_cannot_read_the_abi() {
     let (stdout, _) = inspect(br#"{"schema_version":"0.4.0"}"#);
