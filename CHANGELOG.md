@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0](https://github.com/near/near-cli-rs/compare/v0.33.0...v0.34.0) - 2026-12-28
+
+### Fixed
+
+- list ML-DSA-65 access keys in interactive key pickers ([#766](https://github.com/near/near-cli-rs/pull/766))
+- sign and send the original action when sign-with-mpc runs in delegate mode ([#763](https://github.com/near/near-cli-rs/pull/763))
+
 ## [0.33.0](https://github.com/near/near-cli-rs/compare/v0.32.0...v0.33.0) - 2026-12-22
 
 ### Added
