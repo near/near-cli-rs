@@ -758,13 +758,14 @@ pub struct AccessKeyInfo {
 
 impl std::fmt::Display for AccessKeyInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let public_key = near_crypto::PublicKeyHandle::from(&self.public_key);
         match &self.permission {
             near_primitives::views::AccessKeyPermissionView::FullAccess => {
                 write!(
                     f,
                     "{} {}\t{}",
                     self.network_name.blue(),
-                    self.public_key.yellow(),
+                    public_key.yellow(),
                     "full access".yellow()
                 )
             }
@@ -782,7 +783,7 @@ impl std::fmt::Display for AccessKeyInfo {
                         f,
                         "{} {}\t{} {} {}",
                         self.network_name.blue(),
-                        self.public_key.green(),
+                        public_key.green(),
                         "call any function on".green(),
                         receiver_id.green(),
                         allowance_message.green()
@@ -792,7 +793,7 @@ impl std::fmt::Display for AccessKeyInfo {
                         f,
                         "{} {}\t{} {:?} {} {} {}",
                         self.network_name.blue(),
-                        self.public_key.green(),
+                        public_key.green(),
                         "call".green(),
                         method_names.green(),
                         "function(s) on".green(),
@@ -816,7 +817,7 @@ impl std::fmt::Display for AccessKeyInfo {
                     f,
                     "{} {}\t{} ({}, {})",
                     self.network_name.blue(),
-                    self.public_key.cyan(),
+                    public_key.cyan(),
                     "gas key for function calls".cyan(),
                     format!("on {receiver_id} {methods}").cyan(),
                     format!("balance: {}", balance.exact_amount_display()).cyan()
@@ -830,7 +831,7 @@ impl std::fmt::Display for AccessKeyInfo {
                     f,
                     "{} {}\t{} ({}, {})",
                     self.network_name.blue(),
-                    self.public_key.cyan(),
+                    public_key.cyan(),
                     "gas key with full access".cyan(),
                     format!("balance: {}", balance.exact_amount_display()).cyan(),
                     format!("nonces: {num_nonces}").cyan()
@@ -877,21 +878,36 @@ pub fn get_public_keys_from_network_config(
                 let access_key_list_for_network = rpc_query_response.access_key_list_view()?;
                 access_key_list.extend(access_key_list_for_network.keys.iter().filter_map(
                     |access_key_info_view| {
-                        // In 2.13 the access-key list returns a `PublicKeyHandle`.
-                        // ML-DSA-65 keys are stored on-chain only as a hash, so the
-                        // full public key needed to build a actions can't be
-                        // recovered here; their handle doesn't parse as a public key
-                        // and they are skipped from the interactive picker.
-                        access_key_info_view
+                        // ML-DSA-65 keys are stored on-chain as a hash only, so the full key is read locally.
+                        let public_key = access_key_info_view
                             .public_key
                             .to_string()
-                            .parse()
+                            .parse::<near_crypto::PublicKey>()
                             .ok()
-                            .map(|public_key| AccessKeyInfo {
+                            .or_else(|| {
+                                resolve_ml_dsa_public_key(&access_key_info_view.public_key, || {
+                                    read_local_access_key_json(
+                                        &global_context.config.credentials_home_dir,
+                                        &network_config.network_name,
+                                        owner_account_id.as_str(),
+                                        &access_key_info_view.public_key,
+                                    )
+                                })
+                            });
+                        match public_key {
+                            Some(public_key) => Some(AccessKeyInfo {
                                 public_key,
                                 permission: access_key_info_view.access_key.permission.clone(),
                                 network_name: network_config.network_name.clone(),
-                            })
+                            }),
+                            None => {
+                                eprintln!(
+                                    "NOTE: ML-DSA-65 access key {} on [{}] has no local copy, so it is not listed.",
+                                    access_key_info_view.public_key, network_config.network_name
+                                );
+                                None
+                            }
+                        }
                     },
                 ));
                 processed_networks.push(network_config.network_name.to_string());
@@ -903,6 +919,44 @@ pub fn get_public_keys_from_network_config(
     }
 
     Ok((access_key_list, errors))
+}
+
+fn read_local_access_key_json(
+    credentials_home_dir: &std::path::Path,
+    network_name: &str,
+    account_id: &str,
+    handle: &near_crypto::PublicKeyHandle,
+) -> Option<String> {
+    keyring::Entry::new(
+        &format!("near-{network_name}-{account_id}"),
+        &format!("{account_id}:{handle}"),
+    )
+    .ok()
+    .and_then(|entry| entry.get_password().ok())
+    .or_else(|| {
+        let file_name = format!("{}.json", handle.to_string().replace(':', "_"));
+        std::fs::read_to_string(
+            credentials_home_dir
+                .join(network_name)
+                .join(account_id)
+                .join(file_name),
+        )
+        .ok()
+    })
+}
+
+/// Returns the local full key only if it hashes to `handle`; the secret key is never parsed.
+fn resolve_ml_dsa_public_key(
+    handle: &near_crypto::PublicKeyHandle,
+    read_local_key_json: impl FnOnce() -> Option<String>,
+) -> Option<near_crypto::PublicKey> {
+    #[derive(serde::Deserialize)]
+    struct LocalPublicKey {
+        public_key: near_crypto::PublicKey,
+    }
+
+    let local: LocalPublicKey = serde_json::from_str(&read_local_key_json()?).ok()?;
+    (near_crypto::PublicKeyHandle::from(&local.public_key) == *handle).then_some(local.public_key)
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -4384,6 +4438,68 @@ mod tests {
     use near_jsonrpc_primitives::types::transactions::TimeoutErrorCause;
     use near_primitives::types::{BlockId, BlockReference, Finality};
     use near_primitives::views::{AccessKeyInfoView, AccessKeyList, AccessKeyView, QueryRequest};
+
+    #[test]
+    fn resolve_ml_dsa_public_key_recovers_key_that_hashes_to_handle() {
+        let public_key = near_crypto::ml_dsa_65_from_seed(&[7u8; 32])
+            .unwrap()
+            .public_key();
+        let other_key = near_crypto::ml_dsa_65_from_seed(&[8u8; 32])
+            .unwrap()
+            .public_key();
+        let local_json = serde_json::json!({ "public_key": public_key.to_string() }).to_string();
+        let handle = near_crypto::PublicKeyHandle::from(&public_key);
+
+        let network_config = crate::config::Config::default().network_connection["testnet"].clone();
+        let network_name = network_config.network_name.clone();
+        let credentials = tempfile::tempdir().unwrap();
+        let account_id = "ml-dsa-picker.testnet";
+        save_access_key_to_legacy_keychain(
+            network_config,
+            credentials.path().to_path_buf(),
+            &local_json,
+            &public_key,
+            account_id,
+        )
+        .unwrap();
+
+        assert_eq!(
+            resolve_ml_dsa_public_key(&handle, || read_local_access_key_json(
+                credentials.path(),
+                &network_name,
+                account_id,
+                &handle
+            )),
+            Some(public_key)
+        );
+        assert_eq!(
+            resolve_ml_dsa_public_key(&near_crypto::PublicKeyHandle::from(&other_key), || Some(
+                local_json.clone()
+            )),
+            None
+        );
+        assert_eq!(resolve_ml_dsa_public_key(&handle, || None), None);
+        assert_eq!(
+            resolve_ml_dsa_public_key(&handle, || Some("{}".to_string())),
+            None
+        );
+    }
+
+    #[test]
+    fn access_key_info_shows_ml_dsa_key_as_handle() {
+        let public_key = near_crypto::ml_dsa_65_from_seed(&[7u8; 32])
+            .unwrap()
+            .public_key();
+        let row = AccessKeyInfo {
+            public_key: public_key.clone(),
+            permission: near_primitives::views::AccessKeyPermissionView::FullAccess,
+            network_name: "testnet".to_string(),
+        }
+        .to_string();
+
+        assert!(row.contains(&near_crypto::PublicKeyHandle::from(&public_key).to_string()));
+        assert!(!row.contains(&public_key.to_string()));
+    }
 
     #[test]
     fn fetch_access_key_list_follows_pages() {
