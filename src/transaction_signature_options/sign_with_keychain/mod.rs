@@ -63,7 +63,9 @@ impl SignKeychainContext {
         // full-access selection); otherwise keep the full-access-only behavior.
         let want_gas_key = scope.nonce_index.is_some();
 
-        let password = if previous_context.global_context.offline {
+        let password = if previous_context.global_context.offline
+            || scope.signer_public_key.is_some()
+        {
             let signer_public_key = scope
                 .signer_public_key
                 .clone()
@@ -142,31 +144,10 @@ impl SignKeychainContext {
                         &err,
                     ) =>
                 {
-                    if let Some(signer_public_key) = &scope.signer_public_key {
-                        let keychain_key_id = signer_public_key.to_string();
-                        if let Ok(password) = keyring::Entry::new(
-                            &service_name,
-                            &format!(
-                                "{}:{}",
-                                previous_context.prepopulated_transaction.signer_id,
-                                keychain_key_id
-                            ),
-                        )?
-                        .get_password()
-                        {
-                            password
-                        } else {
-                            tracing::warn!(
-                                "no access keys found in keychain, trying legacy keychain",
-                            );
-                            return from_legacy_keychain(previous_context, scope);
-                        }
-                    } else {
-                        tracing::warn!(
-                            "account is not initialized yet; trying legacy keychain (or pass --signer-public-key)",
-                        );
-                        return from_legacy_keychain(previous_context, scope);
-                    }
+                    tracing::warn!(
+                        "account is not initialized yet; trying legacy keychain (or pass --signer-public-key)",
+                    );
+                    return from_legacy_keychain(previous_context, scope);
                 }
                 Err(err) => {
                     return Err(err).wrap_err_with(|| {

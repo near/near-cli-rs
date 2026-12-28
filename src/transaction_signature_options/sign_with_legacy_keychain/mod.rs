@@ -67,12 +67,18 @@ impl SignLegacyKeychainContext {
             previous_context.prepopulated_transaction.signer_id
         ));
         let signer_access_key_file_path: std::path::PathBuf = {
-            if previous_context.global_context.offline {
+            if previous_context.global_context.offline || scope.signer_public_key.is_some() {
                 let signer_public_key = scope.signer_public_key.as_ref().wrap_err(
                     "Signer public key is required to sign a transaction in offline mode",
                 )?;
                 let keychain_key_id = signer_public_key.to_string();
-                signer_keychain_folder.join(format!("{}.json", keychain_key_id.replace(':', "_")))
+                let key_file = signer_keychain_folder
+                    .join(format!("{}.json", keychain_key_id.replace(':', "_")));
+                if !key_file.exists() && fallback_account_file.exists() {
+                    fallback_account_file
+                } else {
+                    key_file
+                }
             } else if signer_keychain_folder.exists() {
                 match network_config
                     .json_rpc_client()
@@ -155,6 +161,18 @@ impl SignLegacyKeychainContext {
                     signer_access_key_file_path
                 )
             })?;
+        // The fallback file is named after the account, so it can hold a different key.
+        if let Some(signer_public_key) = &scope.signer_public_key
+            && near_crypto::PublicKeyHandle::from(&signer_access_key.public_key)
+                != signer_public_key.0
+        {
+            color_eyre::eyre::bail!(
+                "Access key <{signer_public_key}> for account <{}> on network <{}> not found! \nFile {:?} holds a different key.",
+                previous_context.prepopulated_transaction.signer_id,
+                network_config.network_name,
+                signer_access_key_file_path
+            );
+        }
 
         Ok(Self(
             super::universal_bootstrap::sign_transaction_with_software_key(
