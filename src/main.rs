@@ -91,11 +91,6 @@ fn main() -> crate::common::CliResult {
         .display_env_section(display_env_section)
         .install()?;
 
-    #[cfg(feature = "self-update")]
-    let handle = std::thread::spawn(|| -> color_eyre::eyre::Result<String> {
-        crate::commands::extensions::self_update::get_latest_version()
-    });
-
     let near_cli_exec_path = crate::common::get_near_exec_path();
 
     let cli = match Cmd::try_parse() {
@@ -151,6 +146,11 @@ fn main() -> crate::common::CliResult {
             }
         },
     };
+
+    #[cfg(feature = "self-update")]
+    let latest_version_check = (!cli.offline)
+        .then(|| std::thread::spawn(crate::commands::extensions::self_update::get_latest_version));
+
     let verbosity = if cli.quiet {
         Verbosity::Quiet
     } else if cli.teach_me {
@@ -226,7 +226,10 @@ fn main() -> crate::common::CliResult {
             )),
             ..
         }))
-    ) && let Ok(Ok(latest_version)) = handle.join()
+    ) && let Some(latest_version_check) = latest_version_check
+        // If the check is still running, exit without waiting for it
+        && latest_version_check.is_finished()
+        && let Ok(Ok(latest_version)) = latest_version_check.join()
     {
         let current_version = semver::Version::parse(self_update::cargo_crate_version!())
             .wrap_err("Failed to parse current version of `near` CLI")?;
