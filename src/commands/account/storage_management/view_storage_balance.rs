@@ -33,6 +33,10 @@ impl AccountContext {
                     let contract_account_id = (previous_context.get_contract_account_id)(network_config)?;
 
                     let storage_balance = get_storage_balance(network_config, &contract_account_id, &account_id, block_reference)?;
+                    let Some(storage_balance) = storage_balance else {
+                        eprintln!("The account <{account_id}> is not registered on contract <{contract_account_id}>.");
+                        return Ok(());
+                    };
                     eprintln!("storage balance for <{account_id}>:");
                     eprintln!(" {:<13} {:>10}   ({} [{:>28} yoctoNEAR])",
                         "available:",
@@ -82,7 +86,7 @@ fn get_storage_balance(
     contract_account_id: &near_primitives::types::AccountId,
     account_id: &crate::types::account_id::AccountId,
     block_reference: &near_primitives::types::BlockReference,
-) -> color_eyre::eyre::Result<near_socialdb_client::StorageBalance> {
+) -> color_eyre::eyre::Result<Option<near_socialdb_client::StorageBalance>> {
     tracing::Span::current().pb_set_message(account_id.as_ref());
     tracing::info!(target: "near_teach_me", "Getting storage balance for {account_id}");
     network_config
@@ -101,6 +105,6 @@ fn get_storage_balance(
                 network_config.network_name
             )
         })?
-        .parse_result_from_json::<near_socialdb_client::StorageBalance>()
+        .parse_result_from_json::<Option<near_socialdb_client::StorageBalance>>()
         .wrap_err("Failed to parse return value of view function call for StorageBalance.")
 }
