@@ -186,14 +186,10 @@ pub fn ensure_gas_key_not_delegated(
     Ok(())
 }
 
-pub fn get_signed_delegate_action(
+pub fn delegate_action_from_transaction(
     unsigned_transaction: near_primitives::transaction::Transaction,
-    public_key: &near_crypto::PublicKey,
-    private_key: near_crypto::SecretKey,
     max_block_height: u64,
-) -> color_eyre::eyre::Result<near_primitives::action::delegate::SignedDelegateAction> {
-    use near_primitives::signable_message::{SignableMessage, SignableMessageType};
-
+) -> color_eyre::eyre::Result<near_primitives::action::delegate::DelegateAction> {
     ensure_gas_key_not_delegated(&unsigned_transaction)?;
 
     let mut delegate_action = near_primitives::action::delegate::DelegateAction {
@@ -211,6 +207,19 @@ pub fn get_signed_delegate_action(
         .map(near_primitives::action::delegate::NonDelegateAction::try_from)
         .collect::<Result<_, _>>()
         .expect("Internal error: can not convert the action to non delegate action (delegate action can not be delegated again).");
+
+    Ok(delegate_action)
+}
+
+pub fn get_signed_delegate_action(
+    unsigned_transaction: near_primitives::transaction::Transaction,
+    public_key: &near_crypto::PublicKey,
+    private_key: near_crypto::SecretKey,
+    max_block_height: u64,
+) -> color_eyre::eyre::Result<near_primitives::action::delegate::SignedDelegateAction> {
+    use near_primitives::signable_message::{SignableMessage, SignableMessageType};
+
+    let delegate_action = delegate_action_from_transaction(unsigned_transaction, max_block_height)?;
 
     // create a new signature here signing the delegate action + discriminant
     let signable = SignableMessage::new(&delegate_action, SignableMessageType::DelegateAction);
