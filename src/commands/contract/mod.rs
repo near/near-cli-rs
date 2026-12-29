@@ -4,6 +4,7 @@ use near_primitives::types::BlockReference;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 use thiserror::Error;
 
+pub mod abi;
 pub mod call_function;
 pub mod deploy;
 pub mod deploy_global;
@@ -80,12 +81,28 @@ pub enum ContractActions {
     /// [Deprecated] Initialize a legacy deterministic account (0s, NEP-616)
     DeterministicStateInit(self::state_init::StateInit),
 }
-#[tracing::instrument(name = "Obtaining the ABI for the contract ...", skip_all)]
+/// Fetches the contract ABI, reading only the fields the CLI shows.
+///
+/// Any `schema_version` is accepted; see [`abi::ContractAbi`].
 pub async fn get_contract_abi(
     json_rpc_client: &near_jsonrpc_client::JsonRpcClient,
     block_reference: &BlockReference,
     account_id: &near_primitives::types::AccountId,
-) -> Result<near_abi::AbiRoot, FetchAbiError> {
+) -> Result<abi::ContractAbi, FetchAbiError> {
+    let abi_json =
+        get_contract_abi_json_bytes(json_rpc_client, block_reference, account_id).await?;
+    serde_json::from_slice(&abi_json)
+        .wrap_err("Failed to read the function list from NEAR ABI")
+        .map_err(FetchAbiError::AbiUnknownFormat)
+}
+
+/// Fetches the contract ABI JSON exactly as the contract embeds it (after zstd decoding).
+#[tracing::instrument(name = "Obtaining the ABI for the contract ...", skip_all)]
+pub async fn get_contract_abi_json_bytes(
+    json_rpc_client: &near_jsonrpc_client::JsonRpcClient,
+    block_reference: &BlockReference,
+    account_id: &near_primitives::types::AccountId,
+) -> Result<Vec<u8>, FetchAbiError> {
     tracing::info!(target: "near_teach_me", "Obtaining the ABI for the contract ...");
     let mut retries_left = (0..5).rev();
     loop {
@@ -123,18 +140,14 @@ pub async fn get_contract_abi(
                 return Err(FetchAbiError::RpcError(err));
             }
             Ok(contract_abi_response) => {
-                return serde_json::from_slice::<near_abi::AbiRoot>(
-                    &zstd::decode_all(
-                        contract_abi_response
-                            .call_result()
-                            .map_err(FetchAbiError::AbiUnknownFormat)?
-                            .result
-                            .as_slice(),
-                    )
-                    .wrap_err("Failed to 'zstd::decode_all' NEAR ABI")
-                    .map_err(FetchAbiError::AbiUnknownFormat)?,
+                return zstd::decode_all(
+                    contract_abi_response
+                        .call_result()
+                        .map_err(FetchAbiError::AbiUnknownFormat)?
+                        .result
+                        .as_slice(),
                 )
-                .wrap_err("Failed to parse NEAR ABI schema")
+                .wrap_err("Failed to 'zstd::decode_all' NEAR ABI")
                 .map_err(FetchAbiError::AbiUnknownFormat);
             }
         }
@@ -148,7 +161,7 @@ pub enum FetchAbiError {
     )]
     AbiNotSupported,
     #[error(
-        "The contract has unknown NEAR ABI format (https://github.com/near/abi), so there is no way to get details about the function argument and return values. See more details about the error:\n\n{0}"
+        "The contract has unknown NEAR ABI format (https://github.com/near/abi), so there is no way to get details about the function argument and return values. See more details about the error:\n\n{0:#}"
     )]
     AbiUnknownFormat(Report),
     #[error(

@@ -1,5 +1,4 @@
 use inquire::Text;
-use near_abi::AbiFunctionKind;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 mod as_read_only;
@@ -33,7 +32,7 @@ pub fn input_call_function_name(
     input_function_name(
         global_context,
         contract_account_id,
-        near_abi::AbiFunctionKind::Call,
+        "call",
         "What is the name of the transaction function?",
     )
 }
@@ -45,7 +44,7 @@ pub fn input_view_function_name(
     input_function_name(
         global_context,
         contract_account_id,
-        near_abi::AbiFunctionKind::View,
+        "view",
         "What is the name of the view function?",
     )
 }
@@ -53,7 +52,8 @@ pub fn input_view_function_name(
 fn input_function_name(
     global_context: &crate::GlobalContext,
     contract_account_id: &near_primitives::types::AccountId,
-    function_kind: near_abi::AbiFunctionKind,
+    // ABI function kind: "call" or "view".
+    function_kind: &str,
     message: &str,
 ) -> color_eyre::eyre::Result<Option<String>> {
     if global_context.offline {
@@ -81,9 +81,7 @@ fn input_function_name(
             .body
             .functions
             .into_iter()
-            .filter(|function| {
-                function.kind == AbiFunctionKind::View || function.kind == function_kind
-            })
+            .filter(|function| function.kind == "view" || function.kind == function_kind)
             .map(|function| function.name)
             .collect();
     }

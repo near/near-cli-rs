@@ -110,16 +110,23 @@ fn download_contract_abi(
     verbosity: crate::Verbosity,
 ) -> crate::CliResult {
     tracing::info!(target: "near_teach_me", "Download the ABI for the contract ...");
-    let abi_root = tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(super::get_contract_abi(
-            &network_config.json_rpc_client(),
-            block_reference,
-            account_id,
-        ))?;
+    // Save the ABI as the contract embeds it, whatever its schema version. Only the
+    // whitespace changes: keys keep their order and values their spelling.
+    let abi_json =
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(super::get_contract_abi_json_bytes(
+                &network_config.json_rpc_client(),
+                block_reference,
+                account_id,
+            ))?;
+    let abi_json =
+        std::str::from_utf8(&abi_json).wrap_err("The contract's NEAR ABI is not valid JSON")?;
+    serde_json::from_str::<serde::de::IgnoredAny>(abi_json)
+        .wrap_err("The contract's NEAR ABI is not valid JSON")?;
     std::fs::File::create(file_path)
         .wrap_err_with(|| format!("Failed to create file: {file_path:?}"))?
-        .write(&serde_json::to_vec_pretty(&abi_root)?)
+        .write_all(super::abi::indent_json(abi_json).as_bytes())
         .wrap_err_with(|| format!("Failed to write to file: {file_path:?}"))?;
     if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = verbosity {
         tracing_indicatif::suspend_tracing_indicatif(|| {

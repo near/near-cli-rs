@@ -1,1 +1,2 @@
 Cargo.lock linguist-generated=true -diff
+tests/fixtures/contract_abi/*.json -text

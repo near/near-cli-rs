@@ -6,3 +6,4 @@
 *.json
 .idea
 .claude
+!/tests/fixtures/contract_abi/*.json
