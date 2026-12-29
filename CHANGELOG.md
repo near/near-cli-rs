@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0](https://github.com/near/near-cli-rs/compare/v0.33.0...v0.34.0) - 2026-12-29
+
+### Fixed
+
+- send JSON args without changing large integers ([#776](https://github.com/near/near-cli-rs/pull/776))
+- show unregistered accounts in storage view-balance instead of a parse error ([#777](https://github.com/near/near-cli-rs/pull/777))
+- bound account lookup retries when the RPC rate-limits ([#762](https://github.com/near/near-cli-rs/pull/762))
+- exit with an error when the relayer rejects a meta-transaction ([#771](https://github.com/near/near-cli-rs/pull/771))
+- show exact delegated stake balances at the requested block ([#770](https://github.com/near/near-cli-rs/pull/770))
+- keep the exact gas amount in legacy call and deploy commands ([#764](https://github.com/near/near-cli-rs/pull/764))
+- sign with the key given in --signer-public-key when online ([#767](https://github.com/near/near-cli-rs/pull/767))
+- skip the update check offline and do not wait for it on exit ([#769](https://github.com/near/near-cli-rs/pull/769))
+- list ML-DSA-65 access keys in interactive key pickers ([#766](https://github.com/near/near-cli-rs/pull/766))
+- sign and send the original action when sign-with-mpc runs in delegate mode ([#763](https://github.com/near/near-cli-rs/pull/763))
+
 ## [0.33.0](https://github.com/near/near-cli-rs/compare/v0.32.0...v0.33.0) - 2026-12-22
 
 ### Added
