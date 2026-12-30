@@ -140,15 +140,7 @@ fn call_view_function(
             )
         })?;
 
-    let info_str = if call_result.result.is_empty() {
-        "Empty return value".to_string()
-    } else if let Ok(json_result) = call_result.parse_result_from_json::<serde_json::Value>() {
-        serde_json::to_string_pretty(&json_result)?
-    } else if let Ok(string_result) = String::from_utf8(call_result.result.clone()) {
-        string_result
-    } else {
-        "The returned value is not printable (binary data)".to_string()
-    };
+    let info_str = crate::common::format_return_value(&call_result.result);
 
     call_result.print_logs();
 

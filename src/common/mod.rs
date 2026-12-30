@@ -1509,7 +1509,7 @@ pub fn print_full_unsigned_transaction(
 }
 
 /// Indents valid JSON like `serde_json::to_string_pretty`, but copies every key
-/// and value as written, so that a preview shows exactly what gets signed.
+/// and value as written, so that the user sees exactly what is signed or returned.
 fn indent_json(json: &str) -> String {
     let new_line = |depth: usize| format!("\n{}", "  ".repeat(depth));
     let mut indented = String::new();
@@ -1550,6 +1550,16 @@ fn indent_json(json: &str) -> String {
         }
     }
     indented
+}
+
+/// Formats the value returned by a contract, with JSON keys and numbers as returned.
+pub fn format_return_value(return_value: &[u8]) -> String {
+    match std::str::from_utf8(return_value) {
+        Ok("") => "Empty return value".to_string(),
+        Ok(json) if serde_json::from_str::<serde_json::Value>(json).is_ok() => indent_json(json),
+        Ok(text) => text.to_string(),
+        Err(_) => "The returned value is not printable (binary data)".to_string(),
+    }
 }
 
 pub fn print_unsigned_transaction(
@@ -2766,17 +2776,7 @@ pub fn print_transaction_status(
                     return Ok(());
                 };
                 returned_value_bytes.append(&mut bytes_result.clone());
-                return_value = if bytes_result.is_empty() {
-                    "Empty return value".to_string()
-                } else if let Ok(json_result) =
-                    serde_json::from_slice::<serde_json::Value>(bytes_result)
-                {
-                    serde_json::to_string_pretty(&json_result)?
-                } else if let Ok(string_result) = String::from_utf8(bytes_result.clone()) {
-                    string_result
-                } else {
-                    "The returned value is not printable (binary data)".to_string()
-                };
+                return_value = format_return_value(bytes_result);
                 success_data.push_str(&return_value);
                 break Ok(());
             }

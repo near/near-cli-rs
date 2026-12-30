@@ -35,12 +35,13 @@ impl ViewNftAssetsContext {
                     }))?;
                 let call_result = get_nft_balance(network_config, &nft_contract_account_id, args, block_reference.clone())?;
                 call_result.print_logs();
-                let serde_call_result: serde_json::Value = call_result.parse_result_from_json()?;
+                // Only a check: a result that is not JSON is an error here.
+                call_result.parse_result_from_json::<serde_json::Value>()?;
 
                 if let crate::Verbosity::Interactive | crate::Verbosity::TeachMe = previous_context.global_context.verbosity {
                     eprintln!("\n{owner_account_id} account has NFT tokens (printed to stdout):");
                 }
-                println!("{}", serde_json::to_string_pretty(&serde_call_result)?);
+                println!("{}", crate::common::format_return_value(&call_result.result));
 
                 Ok(())
             }
