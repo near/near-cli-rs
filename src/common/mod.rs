@@ -1450,10 +1450,31 @@ pub fn format_ml_dsa_65_pubkey_handle(
     )
 }
 
+pub fn format_public_key_for_log(public_key: &near_crypto::PublicKey) -> String {
+    near_crypto::PublicKeyHandle::from(public_key).to_string()
+}
+
+pub fn format_signature_for_log(signature: &near_crypto::Signature) -> String {
+    match signature {
+        near_crypto::Signature::MLDSA65(sig) => {
+            let encoded = signature.to_string();
+            let payload = encoded.strip_prefix("ml-dsa-65:").unwrap_or(&encoded);
+            let prefix = &payload[..payload.len().min(12)];
+            let suffix = &payload[payload.len().saturating_sub(8)..];
+            format!("ml-dsa-65:{prefix}...{suffix} ({} bytes)", sig.0.len())
+        }
+        _ => signature.to_string(),
+    }
+}
+
 pub fn print_full_signed_transaction(
     transaction: near_primitives::transaction::SignedTransaction,
 ) -> String {
-    let mut info_str = format!("\n{:<13} {}", "signature:", transaction.signature);
+    let mut info_str = format!(
+        "\n{:<13} {}",
+        "signature:",
+        format_signature_for_log(&transaction.signature)
+    );
     info_str.push_str(&crate::common::print_full_unsigned_transaction(
         transaction.transaction,
     ));
@@ -1471,15 +1492,8 @@ pub fn print_full_unsigned_transaction(
     info_str.push_str(&format!(
         "\n{:<13} {}",
         "public_key:",
-        transaction.public_key()
+        format_public_key_for_log(transaction.public_key())
     ));
-    if let near_crypto::PublicKey::MLDSA65(pub_key) = transaction.public_key() {
-        info_str.push_str(&format!(
-            "\n{:<13} {}",
-            "pub key hash:",
-            format_ml_dsa_65_pubkey_handle(pub_key)
-        ));
-    }
     let nonce = transaction.nonce();
     info_str.push_str(&format!("\n{:<13} {}", "nonce:", nonce.nonce()));
     if let Some(nonce_index) = nonce.nonce_index() {
@@ -1637,16 +1651,10 @@ pub fn print_unsigned_transaction(
                 info_str.push_str(&format!("\n{:>5} {:<20}", "--", "stake:"));
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
-                    "", "public key:", stake_action.public_key
+                    "",
+                    "public key:",
+                    format_public_key_for_log(&stake_action.public_key)
                 ));
-                if let near_crypto::PublicKey::MLDSA65(pub_key) = &stake_action.public_key {
-                    info_str.push_str(&format!(
-                        "\n{:>18} {:<13} {}",
-                        "",
-                        "pub key hash:",
-                        format_ml_dsa_65_pubkey_handle(pub_key)
-                    ));
-                }
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
                     "",
@@ -1658,16 +1666,10 @@ pub fn print_unsigned_transaction(
                 info_str.push_str(&format!("\n{:>5} {:<20}", "--", "add access key:"));
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
-                    "", "public key:", add_key_action.public_key
+                    "",
+                    "public key:",
+                    format_public_key_for_log(&add_key_action.public_key)
                 ));
-                if let near_crypto::PublicKey::MLDSA65(pub_key) = &add_key_action.public_key {
-                    info_str.push_str(&format!(
-                        "\n{:>18} {:<13} {}",
-                        "",
-                        "pub key hash:",
-                        format_ml_dsa_65_pubkey_handle(pub_key)
-                    ));
-                }
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
                     "", "nonce:", add_key_action.access_key.nonce
@@ -1681,16 +1683,10 @@ pub fn print_unsigned_transaction(
                 info_str.push_str(&format!("\n{:>5} {:<20}", "--", "delete access key:"));
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
-                    "", "public key:", delete_key_action.public_key
+                    "",
+                    "public key:",
+                    format_public_key_for_log(&delete_key_action.public_key)
                 ));
-                if let near_crypto::PublicKey::MLDSA65(pub_key) = &delete_key_action.public_key {
-                    info_str.push_str(&format!(
-                        "\n{:>18} {:<13} {}",
-                        "",
-                        "pub key hash:",
-                        format_ml_dsa_65_pubkey_handle(pub_key)
-                    ));
-                }
             }
             near_primitives::transaction::Action::DeleteAccount(delete_account_action) => {
                 info_str.push_str(&format!(
@@ -1774,16 +1770,10 @@ pub fn print_unsigned_transaction(
                 info_str.push_str(&format!("\n{:>5} {:<20}", "--", "transfer to gas key:"));
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
-                    "", "public key:", transfer_to_gas_key.public_key
+                    "",
+                    "public key:",
+                    format_public_key_for_log(&transfer_to_gas_key.public_key)
                 ));
-                if let near_crypto::PublicKey::MLDSA65(pub_key) = &transfer_to_gas_key.public_key {
-                    info_str.push_str(&format!(
-                        "\n{:>18} {:<13} {}",
-                        "",
-                        "pub key hash:",
-                        format_ml_dsa_65_pubkey_handle(pub_key)
-                    ));
-                }
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
                     "",
@@ -1795,17 +1785,10 @@ pub fn print_unsigned_transaction(
                 info_str.push_str(&format!("\n{:>5} {:<20}", "--", "withdraw from gas key:"));
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
-                    "", "public key:", withdraw_from_gas_key.public_key
+                    "",
+                    "public key:",
+                    format_public_key_for_log(&withdraw_from_gas_key.public_key)
                 ));
-                if let near_crypto::PublicKey::MLDSA65(pub_key) = &withdraw_from_gas_key.public_key
-                {
-                    info_str.push_str(&format!(
-                        "\n{:>18} {:<13} {}",
-                        "",
-                        "pub key hash:",
-                        format_ml_dsa_65_pubkey_handle(pub_key)
-                    ));
-                }
                 info_str.push_str(&format!(
                     "\n{:>18} {:<13} {}",
                     "",
@@ -1964,13 +1947,15 @@ fn print_value_successful_signed_transaction(
             } => {
                 info_str.push_str(&format!(
                     "\nAdded access key = {} to {}.",
-                    public_key, signed_transaction_info.receiver_id,
+                    format_public_key_for_log(&public_key),
+                    signed_transaction_info.receiver_id,
                 ));
             }
             near_primitives::views::ActionView::DeleteKey { public_key } => {
                 info_str.push_str(&format!(
                     "\nAccess key <{}> for account <{}> has been successfully deleted.",
-                    public_key, signed_transaction_info.signer_id,
+                    format_public_key_for_log(&public_key),
+                    signed_transaction_info.signer_id,
                 ));
             }
             near_primitives::views::ActionView::DeleteAccount { beneficiary_id: _ } => {
@@ -2029,7 +2014,7 @@ fn print_value_successful_signed_transaction(
                     "\n<{}> has transferred {} to gas key <{}> successfully.",
                     signed_transaction_info.signer_id,
                     deposit.exact_amount_display(),
-                    public_key,
+                    format_public_key_for_log(&public_key),
                 ));
             }
             near_primitives::views::ActionView::WithdrawFromGasKey { public_key, amount } => {
@@ -2037,7 +2022,7 @@ fn print_value_successful_signed_transaction(
                     "\n<{}> has withdrawn {} from gas key <{}> successfully.",
                     signed_transaction_info.signer_id,
                     amount.exact_amount_display(),
-                    public_key,
+                    format_public_key_for_log(&public_key),
                 ));
             }
             near_primitives::views::ActionView::UniversalStateInit {
@@ -2910,8 +2895,11 @@ pub fn save_access_key_to_keychain_or_save_to_legacy_keychain(
         Err(err) => {
             let info_str = format!(
                 "{}\n{}\n",
-                format!("Failed to save the access key <{public_key}> to the keychain.\n{err}")
-                    .red(),
+                format!(
+                    "Failed to save the access key <{}> to the keychain.\n{err}",
+                    format_public_key_for_log(public_key)
+                )
+                .red(),
                 "The data for the access key will be stored in the legacy keychain.".red()
             );
             tracing::warn!(
@@ -3552,7 +3540,10 @@ pub fn display_gas_key_nonces(
     public_key: &near_crypto::PublicKey,
     nonces: &[near_primitives::types::Nonce],
 ) {
-    eprintln!("Gas key nonces for public key {public_key}:");
+    eprintln!(
+        "Gas key nonces for public key {}:",
+        format_public_key_for_log(public_key)
+    );
     let mut table = Table::new();
     table.set_titles(prettytable::row![Fg=>"Nonce index", "Nonce"]);
 
@@ -3831,10 +3822,11 @@ impl JsonRpcClientExt for near_jsonrpc_client::JsonRpcClient {
         near_jsonrpc_primitives::types::query::RpcQueryResponse,
         near_jsonrpc_primitives::types::query::RpcQueryError,
     > {
+        let display_key = format_public_key_for_log(public_key);
         tracing::Span::current().pb_set_message(&format!(
-            "public key {public_key} on account <{account_id}>..."
+            "public key {display_key} on account <{account_id}>..."
         ));
-        tracing::info!(target: "near_teach_me", "Getting access key information for public key {public_key} on account <{account_id}>...");
+        tracing::info!(target: "near_teach_me", "Getting access key information for public key {display_key} on account <{account_id}>...");
 
         let query_view_method_request = near_jsonrpc_client::methods::query::RpcQueryRequest {
             block_reference,
@@ -3848,7 +3840,7 @@ impl JsonRpcClientExt for near_jsonrpc_client::JsonRpcClient {
             target: "near_teach_me",
             parent: &tracing::Span::none(),
             "I am making HTTP call to NEAR JSON RPC to get an access key details for public key {} on account <{}>, learn more https://docs.near.org/api/rpc/access-keys#view-access-key",
-            public_key,
+            display_key,
             account_id
         );
 
@@ -3896,10 +3888,11 @@ impl JsonRpcClientExt for near_jsonrpc_client::JsonRpcClient {
         near_jsonrpc_primitives::types::query::RpcQueryResponse,
         near_jsonrpc_primitives::types::query::RpcQueryError,
     > {
+        let display_key = format_public_key_for_log(public_key);
         tracing::Span::current().pb_set_message(&format!(
-            "gas key {public_key} on account <{account_id}>..."
+            "gas key {display_key} on account <{account_id}>..."
         ));
-        tracing::info!(target: "near_teach_me", "Getting gas key nonces for public key {public_key} on account <{account_id}>...");
+        tracing::info!(target: "near_teach_me", "Getting gas key nonces for public key {display_key} on account <{account_id}>...");
 
         let query_view_method_request = near_jsonrpc_client::methods::query::RpcQueryRequest {
             block_reference,
@@ -3913,7 +3906,7 @@ impl JsonRpcClientExt for near_jsonrpc_client::JsonRpcClient {
             target: "near_teach_me",
             parent: &tracing::Span::none(),
             "I am making HTTP call to NEAR JSON RPC to get the gas key nonces for public key {} on account <{}>",
-            public_key,
+            display_key,
             account_id
         );
 
@@ -4766,5 +4759,55 @@ mod tests {
         assert!(should_print_quiet_return_value(br#""50""#, true));
         assert!(should_print_quiet_return_value(br#""0""#, false));
         assert!(should_print_quiet_return_value(b"invalid", true));
+    }
+
+    #[test]
+    fn log_formatters_keep_ed25519_full_and_trim_ml_dsa_65() {
+        let ed_sk = near_crypto::SecretKey::from_seed(near_crypto::KeyType::ED25519, "ed");
+        let ed_pk = ed_sk.public_key();
+        let ed_sig = ed_sk.sign(b"msg");
+        assert_eq!(format_public_key_for_log(&ed_pk), ed_pk.to_string());
+        assert_eq!(format_signature_for_log(&ed_sig), ed_sig.to_string());
+
+        let pq_sk = near_crypto::ml_dsa_65_from_seed(&[7u8; 32]).unwrap();
+        let pq_pk = pq_sk.public_key();
+        let pq_sig = pq_sk.sign(b"msg");
+        let pq_handle = near_crypto::PublicKeyHandle::from(&pq_pk).to_string();
+
+        assert_eq!(format_public_key_for_log(&pq_pk), pq_handle);
+        let formatted_sig = format_signature_for_log(&pq_sig);
+        assert!(formatted_sig.starts_with("ml-dsa-65:"), "{formatted_sig}");
+        assert!(formatted_sig.contains("..."), "{formatted_sig}");
+        assert!(formatted_sig.ends_with(" (3309 bytes)"), "{formatted_sig}");
+        assert!(formatted_sig.len() < 64, "{formatted_sig}");
+
+        let unsigned = near_primitives::transaction::Transaction::V0(
+            near_primitives::transaction::TransactionV0 {
+                signer_id: "alice.near".parse().unwrap(),
+                public_key: pq_pk.clone(),
+                nonce: 1,
+                receiver_id: "alice.near".parse().unwrap(),
+                block_hash: CryptoHash::default(),
+                actions: vec![
+                    near_primitives::transaction::Action::AddKey(Box::new(
+                        near_primitives::transaction::AddKeyAction {
+                            public_key: pq_pk.clone(),
+                            access_key: near_primitives::account::AccessKey::full_access(),
+                        },
+                    )),
+                    near_primitives::transaction::Action::DeleteKey(Box::new(
+                        near_primitives::transaction::DeleteKeyAction {
+                            public_key: pq_pk.clone(),
+                        },
+                    )),
+                ],
+            },
+        );
+        let signed = near_primitives::transaction::SignedTransaction::new(pq_sig.clone(), unsigned);
+        let rendered = print_full_signed_transaction(signed);
+        assert!(rendered.contains(&pq_handle), "{rendered}");
+        assert!(rendered.contains(&formatted_sig), "{rendered}");
+        assert!(!rendered.contains(&pq_pk.to_string()), "{rendered}");
+        assert!(!rendered.contains(&pq_sig.to_string()), "{rendered}");
     }
 }

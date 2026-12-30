@@ -326,8 +326,9 @@ fn finalize_signed_payload(
         parent: &tracing::Span::none(),
         "Your transaction was signed successfully.{}",
         crate::common::indent_payload(&format!(
-            "\nPublic key: {}\nSignature:  {signature}\n ",
-            request.public_key
+            "\nPublic key: {}\nSignature:  {}\n ",
+            crate::common::format_public_key_for_log(request.public_key),
+            crate::common::format_signature_for_log(&signature),
         ))
     );
 

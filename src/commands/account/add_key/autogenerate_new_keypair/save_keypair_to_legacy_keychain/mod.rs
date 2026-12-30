@@ -79,7 +79,10 @@ impl From<SaveKeypairToLegacyKeychainContext> for crate::commands::ActionContext
                         account_id.as_ref(),
                     )
                     .wrap_err_with(|| {
-                        format!("Failed to save a file with access key: {public_key}")
+                        format!(
+                            "Failed to save a file with access key: {}",
+                            crate::common::format_public_key_for_log(&public_key)
+                        )
                     })
                 }
             });
