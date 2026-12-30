@@ -1,3 +1,4 @@
+use color_eyre::eyre::ContextCompat;
 use strum::{EnumDiscriminants, EnumIter, EnumMessage};
 
 mod print_keypair_to_terminal;
@@ -56,7 +57,7 @@ impl NetworkForImportAccountOutputContext {
             .clone();
         let mut network_config = network_connection
             .get(&scope.network_name)
-            .expect("Failed to get network config!")
+            .wrap_err("Failed to get network config!")?
             .clone();
         if let Some(url) = scope.wallet_url.clone() {
             network_config.wallet_url = url.into();

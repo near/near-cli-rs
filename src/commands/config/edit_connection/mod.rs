@@ -1,3 +1,4 @@
+use color_eyre::eyre::ContextCompat;
 use inquire::{Select, Text};
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
@@ -27,7 +28,9 @@ impl EditConnectionContext {
             .config
             .network_connection
             .get(&scope.connection_name)
-            .unwrap_or_else(|| panic!("Network connection \"{}\" not found", scope.connection_name))
+            .wrap_err_with(|| {
+                format!("Network connection \"{}\" not found", scope.connection_name)
+            })?
             .clone();
 
         Ok(Self {
