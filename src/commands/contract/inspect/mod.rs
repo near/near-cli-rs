@@ -206,20 +206,7 @@ async fn display_inspect_contract(
     let access_keys_summary = if access_keys.is_empty() {
         "Contract is locked (no access keys)".to_string()
     } else {
-        let full_access_keys_count = access_keys
-            .iter()
-            .filter(|access_key| {
-                matches!(
-                    access_key.access_key.permission,
-                    near_primitives::views::AccessKeyPermissionView::FullAccess
-                )
-            })
-            .count();
-        format!(
-            "{} full access keys and {} function-call-only access keys",
-            full_access_keys_count,
-            access_keys.len() - full_access_keys_count
-        )
+        crate::common::access_keys_count_summary(&access_keys)
     };
     table.add_row(prettytable::row![
         Fy->"Access keys",
