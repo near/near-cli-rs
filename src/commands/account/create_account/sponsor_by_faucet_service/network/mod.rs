@@ -45,7 +45,9 @@ impl NetworkContext {
         info_str.push_str(&format!("\n{:>5} {:<20}", "--", "add access key:"));
         info_str.push_str(&format!(
             "\n{:>18} {:<13} {}",
-            "", "public key:", previous_context.public_key
+            "",
+            "public key:",
+            crate::common::format_public_key_for_log(&previous_context.public_key)
         ));
         info_str.push_str(&format!("\n{:>18} {:<13} FullAccess", "", "permission:"));
         info_str.push_str("\n ");

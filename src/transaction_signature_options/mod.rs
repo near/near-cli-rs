@@ -233,7 +233,9 @@ pub fn get_signed_delegate_action(
         parent: &tracing::Span::none(),
         "Your delegating action was signed successfully.{}",
         crate::common::indent_payload(&format!(
-            "\nNote that the signed transaction is valid until block {max_block_height}. You can change the validity of a transaction by setting a flag in the command: --meta-transaction-valid-for 2000\nPublic key: {public_key}\nSignature:  {signature}\n"
+            "\nNote that the signed transaction is valid until block {max_block_height}. You can change the validity of a transaction by setting a flag in the command: --meta-transaction-valid-for 2000\nPublic key: {}\nSignature:  {}\n",
+            crate::common::format_public_key_for_log(public_key),
+            crate::common::format_signature_for_log(&signature),
         ))
     );
 
@@ -388,7 +390,8 @@ pub(crate) fn resolve_nonce_from_key_view(
             // Refuse rather than silently sign with a plain nonce: the user asked
             // for a specific gas-key parallel nonce, but this key isn't a gas key.
             color_eyre::eyre::bail!(
-                "--nonce-index {nonce_index} was provided, but access key {public_key} on {signer_id} is not a gas key. Only gas keys have parallel nonces; omit --nonce-index to sign with an ordinary access key."
+                "--nonce-index {nonce_index} was provided, but access key {} on {signer_id} is not a gas key. Only gas keys have parallel nonces; omit --nonce-index to sign with an ordinary access key.",
+                crate::common::format_public_key_for_log(public_key)
             );
         }
         NonceResolution::Plain {
