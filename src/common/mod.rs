@@ -3239,6 +3239,26 @@ pub fn fetch_currently_active_staking_pools(
     }
 }
 
+pub fn access_keys_count_summary(
+    access_keys: &[near_primitives::views::AccessKeyInfoView],
+) -> String {
+    let full_access_keys_count = access_keys
+        .iter()
+        .filter(|access_key| {
+            matches!(
+                access_key.access_key.permission,
+                AccessKeyPermissionView::FullAccess
+                    | AccessKeyPermissionView::GasKeyFullAccess { .. }
+            )
+        })
+        .count();
+    format!(
+        "{} full access keys and {} function-call-only access keys",
+        full_access_keys_count,
+        access_keys.len() - full_access_keys_count
+    )
+}
+
 pub fn display_account_info(
     viewed_at_block_hash: &CryptoHash,
     viewed_at_block_height: &near_primitives::types::BlockHeight,
@@ -3335,20 +3355,7 @@ pub fn display_account_info(
         if keys.is_empty() {
             "Account is locked (no access keys)".to_string()
         } else {
-            let full_access_keys_count = keys
-                .iter()
-                .filter(|access_key| {
-                    matches!(
-                        access_key.access_key.permission,
-                        near_primitives::views::AccessKeyPermissionView::FullAccess
-                    )
-                })
-                .count();
-            format!(
-                "{} full access keys and {} function-call-only access keys",
-                full_access_keys_count,
-                keys.len() - full_access_keys_count
-            )
+            access_keys_count_summary(keys)
         }
     } else {
         "Warning: Failed to retrieve access keys. Retry later."
