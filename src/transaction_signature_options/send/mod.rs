@@ -93,16 +93,21 @@ impl SendContext {
         )
         .map_err(color_eyre::Report::msg)?;
 
-        let mut relayer_result = Ok(());
+        // Returned after the storage message below, which has the new key or says where it was saved.
+        let mut send_result = Ok(());
         match signed_transaction_or_signed_delegate_action {
             super::SignedTransactionOrSignedDelegateAction::SignedTransaction(
                 signed_transaction,
             ) => {
-                if let Some(transaction_info) = sending_signed_transaction(
+                send_result = sending_signed_transaction(
                     &previous_context.network_config,
                     &signed_transaction,
                     wait_until,
-                )? {
+                )
+                .and_then(|transaction_info| {
+                    let Some(transaction_info) = transaction_info else {
+                        return Ok(());
+                    };
                     crate::common::print_transaction_status(
                         &transaction_info,
                         &previous_context.network_config,
@@ -114,8 +119,8 @@ impl SendContext {
                         &transaction_info,
                         &previous_context.network_config,
                     )
-                    .map_err(color_eyre::Report::msg)?;
-                }
+                    .map_err(color_eyre::Report::msg)
+                });
             }
             super::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(
                 signed_delegate_action,
@@ -126,7 +131,7 @@ impl SendContext {
                 let callback = previous_context
                     .on_sending_delegate_action_callback
                     .unwrap();
-                callback(signed_delegate_action, &previous_context.network_config)?;
+                send_result = callback(signed_delegate_action, &previous_context.network_config);
             }
             super::SignedTransactionOrSignedDelegateAction::SignedDelegateAction(
                 signed_delegate_action,
@@ -135,8 +140,7 @@ impl SendContext {
                 .meta_transaction_relayer_url
                 .is_some() =>
             {
-                // Returned after the storage message below, which says where a new key was saved.
-                relayer_result = sending_delegate_action(
+                send_result = sending_delegate_action(
                     signed_delegate_action,
                     previous_context.network_config
                         .meta_transaction_relayer_url
@@ -172,7 +176,7 @@ impl SendContext {
             tracing_indicatif::suspend_tracing_indicatif(|| eprintln!("{storage_message}"));
         }
 
-        relayer_result.map(|()| Self)
+        send_result.map(|()| Self)
     }
 }
 

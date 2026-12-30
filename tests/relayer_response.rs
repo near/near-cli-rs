@@ -24,11 +24,15 @@ const TRANSFER: [&str; 9] = [
     "skip",
 ];
 
+const SEND_TX_ERROR: &str = "the node is shutting down";
+
 /// Serves the access key query over RPC and answers `/relay` with a fixed status and body.
+/// `send_tx` always fails, for the tests that send without the relayer.
 /// An empty status closes the connection without an answer.
 struct RelayerFixture {
     address: std::net::SocketAddr,
     relayed: Arc<Mutex<Vec<Value>>>,
+    use_relayer: bool,
     stopping: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -56,6 +60,24 @@ impl RelayerFixture {
                         }
                         continue;
                     }
+                    if request["method"] == "send_tx" {
+                        let response = json!({
+                            "jsonrpc": "2.0",
+                            "id": request["id"],
+                            "error": {
+                                "name": "HANDLER_ERROR",
+                                "cause": {
+                                    "name": "INTERNAL_ERROR",
+                                    "info": {"debug_info": SEND_TX_ERROR},
+                                },
+                                "code": -32000,
+                                "message": "Server error",
+                                "data": SEND_TX_ERROR,
+                            },
+                        });
+                        respond(&connection, "200 OK", &response.to_string());
+                        continue;
+                    }
                     assert_eq!(request["params"]["request_type"], "view_access_key");
                     let response = json!({
                         "jsonrpc": "2.0",
@@ -74,6 +96,7 @@ impl RelayerFixture {
         Self {
             address,
             relayed,
+            use_relayer: true,
             stopping,
             worker: Some(worker),
         }
@@ -93,8 +116,9 @@ impl RelayerFixture {
         };
         let mut network = config.network_connection.remove("mainnet").unwrap();
         network.rpc_url = format!("http://{}/", self.address).parse().unwrap();
-        network.meta_transaction_relayer_url =
-            Some(format!("http://{}/relay", self.address).parse().unwrap());
+        network.meta_transaction_relayer_url = self
+            .use_relayer
+            .then(|| format!("http://{}/relay", self.address).parse().unwrap());
         config.network_connection.clear();
         config
             .network_connection
@@ -210,6 +234,25 @@ fn relayer_failure_still_reports_where_the_new_key_was_saved() {
             "{status:?}: {stderr}"
         );
     }
+}
+
+#[test]
+fn new_key_is_printed_when_the_transaction_fails_to_send() {
+    let mut rpc = RelayerFixture::new("", "");
+    rpc.use_relayer = false;
+    let output = rpc.sign_and_send(&[
+        "account",
+        "add-key",
+        "sender.near",
+        "grant-full-access",
+        "autogenerate-new-keypair",
+        "print-to-terminal",
+    ]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let key = stderr.find("SECRET KEYPAIR: ed25519:");
+    let error = stderr.find(SEND_TX_ERROR);
+    assert!(key.is_some() && key < error, "{stderr}");
 }
 
 #[test]
