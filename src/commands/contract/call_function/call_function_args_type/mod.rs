@@ -92,9 +92,9 @@ pub fn function_args(
 ) -> color_eyre::eyre::Result<Vec<u8>> {
     match function_args_type {
         super::call_function_args_type::FunctionArgsType::JsonArgs => {
-            let data_json =
-                serde_json::Value::from_str(&args).wrap_err("Data not in JSON format!")?;
-            serde_json::to_vec(&data_json).wrap_err("Internal error!")
+            // Send the typed text: `Value` turns integers above `u64::MAX` into floats.
+            serde_json::Value::from_str(&args).wrap_err("Data not in JSON format!")?;
+            Ok(args.into_bytes())
         }
         super::call_function_args_type::FunctionArgsType::TextArgs => Ok(args.into_bytes()),
         super::call_function_args_type::FunctionArgsType::Base64Args => {

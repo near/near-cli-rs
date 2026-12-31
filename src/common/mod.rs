@@ -1508,6 +1508,50 @@ pub fn print_full_unsigned_transaction(
     info_str
 }
 
+/// Indents valid JSON like `serde_json::to_string_pretty`, but copies every key
+/// and value as written, so that a preview shows exactly what gets signed.
+fn indent_json(json: &str) -> String {
+    let new_line = |depth: usize| format!("\n{}", "  ".repeat(depth));
+    let mut indented = String::new();
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut chars = json.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                indented.push(c);
+                indented.extend(chars.next());
+            }
+            '"' => {
+                in_string = !in_string;
+                indented.push(c);
+            }
+            _ if in_string => indented.push(c),
+            '{' | '[' => {
+                depth += 1;
+                indented.push(c);
+                indented.push_str(&new_line(depth));
+            }
+            '}' | ']' => {
+                depth -= 1;
+                indented.truncate(indented.trim_end().len());
+                if !indented.ends_with(['{', '[']) {
+                    indented.push_str(&new_line(depth));
+                }
+                indented.push(c);
+            }
+            ',' => {
+                indented.push(c);
+                indented.push_str(&new_line(depth));
+            }
+            ':' => indented.push_str(": "),
+            _ if c.is_ascii_whitespace() => {}
+            _ => indented.push(c),
+        }
+    }
+    indented
+}
+
 pub fn print_unsigned_transaction(
     transaction: &crate::commands::PrepopulatedTransaction,
 ) -> String {
@@ -1557,21 +1601,16 @@ pub fn print_unsigned_transaction(
                     "\n{:>18} {:<13} {}",
                     "",
                     "args:",
-                    match serde_json::from_slice::<serde_json::Value>(&function_call_action.args) {
-                        Ok(parsed_args) => {
-                            serde_json::to_string_pretty(&parsed_args)
-                                .unwrap_or_else(|_| "".to_string())
-                                .replace('\n', "\n                                 ")
+                    match std::str::from_utf8(&function_call_action.args) {
+                        Ok(args) if serde_json::from_str::<serde_json::Value>(args).is_ok() => {
+                            indent_json(args).replace('\n', "\n                                 ")
                         }
+                        Ok(args) => args.to_string(),
                         Err(_) => {
-                            if let Ok(args) = String::from_utf8(function_call_action.args.clone()) {
-                                args
-                            } else {
-                                format!(
-                                    "<non-printable data ({})>",
-                                    bytesize::ByteSize(function_call_action.args.len() as u64)
-                                )
-                            }
+                            format!(
+                                "<non-printable data ({})>",
+                                bytesize::ByteSize(function_call_action.args.len() as u64)
+                            )
                         }
                     }
                 ));
@@ -4530,6 +4569,22 @@ mod tests {
     use near_jsonrpc_primitives::types::transactions::TimeoutErrorCause;
     use near_primitives::types::{BlockId, BlockReference, Finality};
     use near_primitives::views::{AccessKeyInfoView, AccessKeyList, AccessKeyView, QueryRequest};
+
+    #[test]
+    fn indent_json_matches_serde_json_pretty_output() {
+        let json = serde_json::json!({
+            "a": [],
+            "b": {},
+            "c": [1, -2.5, true, null, [[]], { "d": "" }],
+            "e": "{\"k\": [1, 2]}\\",
+            "f\n:": "\\\" , } ] Ж",
+        });
+        let pretty = serde_json::to_string_pretty(&json).unwrap();
+        assert_eq!(indent_json(&json.to_string()), pretty);
+        assert_eq!(indent_json(&pretty), pretty);
+        assert_eq!(indent_json(" { \t} "), "{}");
+        assert_eq!(indent_json("18446744073709551616"), "18446744073709551616");
+    }
 
     #[test]
     fn resolve_ml_dsa_public_key_recovers_key_that_hashes_to_handle() {
