@@ -297,8 +297,8 @@ pub(crate) fn is_gas_key_permission(
 }
 
 /// Returns the on-chain keys that can sign: gas keys if `nonce_index` is given, full-access
-/// keys otherwise. Gas keys that have the requested nonce come first, then post-quantum keys;
-/// the order is otherwise unchanged.
+/// keys otherwise. Gas keys that have the requested nonce come first, then gas keys with full
+/// access, then post-quantum keys; the order is otherwise unchanged.
 pub(crate) fn signing_key_candidates(
     access_keys: Vec<near_primitives::views::AccessKeyInfoView>,
     nonce_index: Option<u64>,
@@ -317,17 +317,26 @@ pub(crate) fn signing_key_candidates(
                 ) => nonce_index < u64::from(*num_nonces),
                 _ => return None,
             };
-            Some((has_nonce, key.public_key))
+            // A function-call key may not be allowed to sign this transaction.
+            let is_function_call = matches!(
+                key.access_key.permission,
+                AccessKeyPermissionView::GasKeyFunctionCall { .. }
+            );
+            Some((has_nonce, is_function_call, key.public_key))
         })
         .collect::<Vec<_>>();
     // Keys without the requested nonce stay in the list, so that signing with one of them
     // still reports the out-of-range index.
-    candidates.sort_by_key(|(has_nonce, public_key)| {
-        (!has_nonce, !public_key.key_type().is_post_quantum())
+    candidates.sort_by_key(|(has_nonce, is_function_call, public_key)| {
+        (
+            !has_nonce,
+            *is_function_call,
+            !public_key.key_type().is_post_quantum(),
+        )
     });
     candidates
         .into_iter()
-        .map(|(_, public_key)| public_key)
+        .map(|(_, _, public_key)| public_key)
         .collect()
 }
 
@@ -501,12 +510,20 @@ mod tests {
             balance: near_token::NearToken::from_near(1),
             num_nonces,
         };
+        let function_call_gas_key = |num_nonces| AccessKeyPermissionView::GasKeyFunctionCall {
+            balance: near_token::NearToken::from_near(1),
+            num_nonces,
+            allowance: None,
+            receiver_id: "receiver.testnet".to_owned(),
+            method_names: vec![],
+        };
         let access_keys: Vec<_> = [
             (KeyType::ED25519, full_access.clone()),
             (KeyType::ED25519, gas_key(4)),
             (KeyType::SECP256K1, full_access.clone()),
             (KeyType::MLDSA65, full_access),
             (KeyType::MLDSA65, gas_key(1)),
+            (KeyType::MLDSA65, function_call_gas_key(4)),
         ]
         .into_iter()
         .map(|(key_type, permission)| AccessKeyInfoView {
@@ -530,12 +547,12 @@ mod tests {
         );
         assert_eq!(
             signing_key_candidates(access_keys.clone(), Some(0)),
-            expected(&[4, 1])
+            expected(&[4, 1, 5])
         );
-        // The ML-DSA-65 gas key has a single nonce.
+        // The full-access ML-DSA-65 gas key has a single nonce.
         assert_eq!(
             signing_key_candidates(access_keys.clone(), Some(2)),
-            expected(&[1, 4])
+            expected(&[1, 5, 4])
         );
     }
 
