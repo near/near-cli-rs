@@ -1869,7 +1869,12 @@ fn push_state_init_info(
 }
 
 // These methods have command-specific result messages, so avoid a misleading generic success message.
-const METHODS_WITHOUT_GENERIC_SUCCESS_MESSAGE: &[&str] = &["ft_transfer", "ft_transfer_call"];
+const METHODS_WITHOUT_GENERIC_SUCCESS_MESSAGE: &[&str] = &[
+    "ft_transfer",
+    "ft_transfer_call",
+    "mt_transfer",
+    "mt_transfer_call",
+];
 
 fn print_value_successful_transaction(
     transaction_info: near_primitives::views::FinalExecutionOutcomeView,
@@ -4471,6 +4476,42 @@ pub fn update_used_ft_contract_account_list(
     }
 }
 
+fn get_used_mt_ft_token_list_path(credentials_home_dir: &std::path::Path) -> std::path::PathBuf {
+    credentials_home_dir.join("mt_ft_tokens.json")
+}
+
+pub fn get_used_mt_ft_token_list(
+    credentials_home_dir: &std::path::Path,
+) -> VecDeque<crate::types::mt_ft_properties::MtFtTokenInfo> {
+    let mt_ft_token_list_path = get_used_mt_ft_token_list_path(credentials_home_dir);
+    serde_json::from_str(
+        std::fs::read_to_string(mt_ft_token_list_path)
+            .as_deref()
+            .unwrap_or("[]"),
+    )
+    .unwrap_or_default()
+}
+
+pub fn update_used_mt_ft_token_list(
+    credentials_home_dir: &std::path::Path,
+    new_mt_ft_token: &crate::types::mt_ft_properties::MtFtTokenInfo,
+) {
+    let mut mt_ft_token_list = get_used_mt_ft_token_list(credentials_home_dir);
+
+    let used_token_id = mt_ft_token_list
+        .iter()
+        .position(|token| token == new_mt_ft_token)
+        .and_then(|position| mt_ft_token_list.remove(position))
+        .unwrap_or_else(|| new_mt_ft_token.clone());
+
+    mt_ft_token_list.push_front(used_token_id);
+
+    let mt_ft_token_list_path = get_used_mt_ft_token_list_path(credentials_home_dir);
+    if let Ok(mt_ft_token_list_buf) = serde_json::to_string(&mt_ft_token_list) {
+        let _ = std::fs::write(mt_ft_token_list_path, mt_ft_token_list_buf);
+    }
+}
+
 pub fn save_cli_command(cli_cmd_str: &str) {
     let tmp_file_path = std::env::temp_dir().join(FINAL_COMMAND_FILE_NAME);
 
@@ -4569,6 +4610,56 @@ mod tests {
     use near_jsonrpc_primitives::types::transactions::TimeoutErrorCause;
     use near_primitives::types::{BlockId, BlockReference, Finality};
     use near_primitives::views::{AccessKeyInfoView, AccessKeyList, AccessKeyView, QueryRequest};
+
+    #[test]
+    fn get_used_mt_ft_token_list_reads_saved_tokens() {
+        let credentials_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            credentials_dir.path().join("mt_ft_tokens.json"),
+            r#"[
+                {
+                    "symbol": "WRAP",
+                    "name": "Wrapped NEAR",
+                    "decimals": 24,
+                    "token_id": "nep141:wrap.near"
+                },
+                {
+                    "symbol": "TEST",
+                    "name": "Test token",
+                    "decimals": 9,
+                    "token_id": "nep245:v2.omni.near:1117_token"
+                }
+            ]"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            get_used_mt_ft_token_list(credentials_dir.path()),
+            VecDeque::from([
+                crate::types::mt_ft_properties::MtFtTokenInfo {
+                    mt_ft_metadata: crate::types::mt_ft_properties::MtFtMetadata {
+                        symbol: "WRAP".to_string(),
+                        name: "Wrapped NEAR".to_string(),
+                        decimals: 24,
+                    },
+                    token_id: crate::types::mt_ft_properties::IntentsTokenId::Nep141(
+                        "wrap.near".parse().unwrap(),
+                    ),
+                },
+                crate::types::mt_ft_properties::MtFtTokenInfo {
+                    mt_ft_metadata: crate::types::mt_ft_properties::MtFtMetadata {
+                        symbol: "TEST".to_string(),
+                        name: "Test token".to_string(),
+                        decimals: 9,
+                    },
+                    token_id: crate::types::mt_ft_properties::IntentsTokenId::Nep245(
+                        "v2.omni.near".parse().unwrap(),
+                        "1117_token".to_string(),
+                    ),
+                },
+            ])
+        );
+    }
 
     #[test]
     fn indent_json_matches_serde_json_pretty_output() {

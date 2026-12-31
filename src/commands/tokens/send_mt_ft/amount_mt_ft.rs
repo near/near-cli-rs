@@ -4,7 +4,7 @@ use crate::types::mt_ft_inventory::get_mt_ft_balance;
 use crate::types::mt_ft_properties::{IntentsTokenId, MtFtMetadata};
 
 #[derive(Debug, Clone, interactive_clap::InteractiveClap)]
-#[interactive_clap(input_context = super::IntentContractIdContext)]
+#[interactive_clap(input_context = super::MtFtTokenContext)]
 #[interactive_clap(output_context = AmountMtFtContext)]
 pub struct AmountMtFt {
     #[interactive_clap(skip_default_input_arg)]
@@ -31,7 +31,7 @@ pub struct AmountMtFtContext {
 
 impl AmountMtFtContext {
     pub fn from_previous_context(
-        previous_context: super::IntentContractIdContext,
+        previous_context: super::MtFtTokenContext,
         scope: &<AmountMtFt as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
         let mt_ft_transfer_amount = scope
@@ -53,7 +53,7 @@ impl AmountMtFtContext {
 
 impl AmountMtFt {
     pub fn input_receiver_account_id(
-        context: &super::IntentContractIdContext,
+        context: &super::MtFtTokenContext,
     ) -> color_eyre::eyre::Result<Option<crate::types::account_id::AccountId>> {
         crate::common::input_non_signer_account_id_from_used_account_list(
             &context.global_context.config.credentials_home_dir,
@@ -62,7 +62,7 @@ impl AmountMtFt {
     }
 
     fn input_mt_ft_transfer_amount(
-        context: &super::IntentContractIdContext,
+        context: &super::MtFtTokenContext,
     ) -> color_eyre::eyre::Result<Option<crate::types::ft_properties::FungibleToken>> {
         let mt_ft_metadata = context.mt_ft_metadata.clone();
 
@@ -115,12 +115,13 @@ impl MtFtTransferParamsContext {
                 let signer_account_id = previous_context.signer_account_id.clone();
                 let mt_contract = previous_context.mt_contract.clone();
                 let receiver_account_id = previous_context.receiver_account_id.clone();
-                let amount = previous_context.mt_ft_transfer_amount.clone();
+                let transfer_amount = previous_context.mt_ft_transfer_amount.clone();
                 let token_id = previous_context.token_id.clone();
                 let memo = scope.memo.trim().to_string();
                 let gas = scope.gas.unwrap_or(near_gas::NearGas::from_tgas(100));
                 let deposit = scope.deposit.unwrap_or(crate::types::near_token::NearToken::from_yoctonear(1));
                 let verbosity = previous_context.global_context.verbosity;
+                let context_metadata = previous_context.mt_ft_metadata.clone();
 
                 move |network_config| {
                     if !crate::common::validate_receiver_account_id(
@@ -135,6 +136,15 @@ impl MtFtTransferParamsContext {
                             actions: vec![],
                         });
                     }
+
+                    let amount = {
+                        let mt_ft_metadata = if previous_context.global_context.offline {
+                            context_metadata.clone()
+                        } else {
+                            token_id.get_mt_ft_metadata(network_config)?
+                        };
+                        transfer_amount.normalize(&mt_ft_metadata.into())?
+                    };
 
                     super::get_prepopulated_transaction(
                         &mt_contract,

@@ -12,7 +12,7 @@ pub type TokenId = String;
 /// The program currently supports only tokens described by the NEP-141 and
 /// NEP-245 protocols. Other asset identifier formats, such as `nep171:` and
 /// `imt:`, are ignored when reading an owner's complete asset list.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntentsTokenId {
     Nep141(near_primitives::types::AccountId),
     Nep245(near_primitives::types::AccountId, TokenId),
@@ -63,6 +63,12 @@ impl IntentsTokenId {
 
 impl interactive_clap::ToCli for IntentsTokenId {
     type CliVariant = IntentsTokenId;
+}
+
+impl serde::Serialize for IntentsTokenId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
 }
 
 impl<'de> serde::Deserialize<'de> for IntentsTokenId {
@@ -120,7 +126,16 @@ impl std::str::FromStr for IntentsTokenId {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MtFtTokenInfo {
+    #[serde(flatten)]
+    pub mt_ft_metadata: MtFtMetadata,
+    pub token_id: IntentsTokenId,
+}
+
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct MtFtMetadata {
     pub symbol: String,
     pub name: String,
@@ -482,6 +497,21 @@ mod tests {
                 near_primitives::types::AccountId::from_str("v2.omni.near").unwrap(),
                 "1117_token".to_string()
             )
+        );
+    }
+
+    #[test]
+    fn test_token_id_serialize_as_string() {
+        let nep141 = IntentsTokenId::from_str("nep141:wrap.near").unwrap();
+        let nep245 = IntentsTokenId::from_str("nep245:v2.omni.near:1117_token").unwrap();
+
+        assert_eq!(
+            serde_json::to_string(&nep141).unwrap(),
+            r#""nep141:wrap.near""#
+        );
+        assert_eq!(
+            serde_json::to_string(&nep245).unwrap(),
+            r#""nep245:v2.omni.near:1117_token""#
         );
     }
 

@@ -11,11 +11,9 @@ pub struct IntentContractId {
     #[interactive_clap(skip_default_input_arg)]
     /// What is the Intent Contract Identifier?
     mt_contract: crate::types::account_id::AccountId,
-    /// Which multi-token do you want to transfer? (e.g., nep141:usdt.tether-token.near)
-    token_id: IntentsTokenId,
-    #[interactive_clap(subargs)]
-    /// Specify sending MT-FT command parameters:
-    amount_mt_ft: self::amount_mt_ft::AmountMtFt,
+    #[interactive_clap(named_arg)]
+    /// Enter the multi-token for the transfer
+    token_id: MtFtToken,
 }
 
 #[derive(Debug, Clone)]
@@ -23,8 +21,6 @@ pub struct IntentContractIdContext {
     global_context: crate::GlobalContext,
     signer_account_id: near_primitives::types::AccountId,
     mt_contract: near_primitives::types::AccountId,
-    token_id: IntentsTokenId,
-    mt_ft_metadata: MtFtMetadata,
 }
 
 impl IntentContractIdContext {
@@ -32,29 +28,10 @@ impl IntentContractIdContext {
         previous_context: super::TokensCommandsContext,
         scope: &<IntentContractId as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
     ) -> color_eyre::eyre::Result<Self> {
-        let token_id = scope.token_id.clone();
-        let mt_contract: near_primitives::types::AccountId = scope.mt_contract.clone().into();
-
-        if previous_context.global_context.offline {
-            return Err(color_eyre::Report::msg(format!(
-                "You are currently using offline mode.\nIn offline mode, it is not possible to process the token ID <{token_id}> (metadata regarding the symbol and the number of decimal places is missing).\nTherefore, please connect to the internet and use this command again to retrieve the token metadata.",
-            )));
-        }
-
-        let network_config = crate::common::find_network_where_account_exist(
-            &previous_context.global_context,
-            mt_contract.clone(),
-        )?
-        .wrap_err_with(|| format!("Contract <{mt_contract}> does not exist in networks"))?;
-
-        let mt_ft_metadata = token_id.get_mt_ft_metadata(&network_config)?;
-
         Ok(Self {
             global_context: previous_context.global_context,
             signer_account_id: previous_context.owner_account_id,
-            mt_contract,
-            token_id,
-            mt_ft_metadata,
+            mt_contract: scope.mt_contract.clone().into(),
         })
     }
 }
@@ -68,6 +45,128 @@ impl IntentContractId {
             "What is the account ID of a contract that supports the multi-token (MT) standard for a fungible token (FT)?",
         )
     }
+}
+
+#[derive(Debug, Clone, interactive_clap::InteractiveClap)]
+#[interactive_clap(input_context = IntentContractIdContext)]
+#[interactive_clap(output_context = MtFtTokenContext)]
+pub struct MtFtToken {
+    #[interactive_clap(skip_default_input_arg)]
+    /// Which multi-token do you want to transfer? (e.g., nep141:usdt.tether-token.near)
+    token_id: IntentsTokenId,
+    #[interactive_clap(subargs)]
+    /// Specify sending MT-FT command parameters:
+    amount_mt_ft: self::amount_mt_ft::AmountMtFt,
+}
+
+#[derive(Debug, Clone)]
+pub struct MtFtTokenContext {
+    global_context: crate::GlobalContext,
+    signer_account_id: near_primitives::types::AccountId,
+    mt_contract: near_primitives::types::AccountId,
+    token_id: IntentsTokenId,
+    mt_ft_metadata: MtFtMetadata,
+}
+
+impl MtFtTokenContext {
+    pub fn from_previous_context(
+        previous_context: IntentContractIdContext,
+        scope: &<MtFtToken as interactive_clap::ToInteractiveClapContextScope>::InteractiveClapContextScope,
+    ) -> color_eyre::eyre::Result<Self> {
+        let token_id = scope.token_id.clone();
+        let mt_contract = previous_context.mt_contract;
+
+        if previous_context.global_context.offline {
+            let mt_ft_token =
+                crate::common::get_used_mt_ft_token_list(&previous_context.global_context.config.credentials_home_dir)
+                    .into_iter()
+                    .find(|t| t.token_id == token_id)
+                    .wrap_err_with(|| {
+                        format!(
+                            "Metadata for token ID <{token_id}> is not available in the local cache.\nRun this command in online mode once to fetch and cache the token metadata, then retry in offline mode.",
+                        )
+                    })?;
+            return Ok(Self {
+                global_context: previous_context.global_context,
+                signer_account_id: previous_context.signer_account_id,
+                mt_contract,
+                token_id,
+                mt_ft_metadata: mt_ft_token.mt_ft_metadata,
+            });
+        }
+
+        let network_config = crate::common::find_network_where_account_exist(
+            &previous_context.global_context,
+            mt_contract.clone(),
+        )?
+        .wrap_err_with(|| format!("Contract <{mt_contract}> does not exist in networks"))?;
+
+        let mt_ft_metadata = token_id.get_mt_ft_metadata(&network_config)?;
+
+        crate::common::update_used_mt_ft_token_list(
+            &previous_context.global_context.config.credentials_home_dir,
+            &crate::types::mt_ft_properties::MtFtTokenInfo {
+                mt_ft_metadata: mt_ft_metadata.clone(),
+                token_id: token_id.clone(),
+            },
+        );
+
+        Ok(Self {
+            global_context: previous_context.global_context,
+            signer_account_id: previous_context.signer_account_id,
+            mt_contract,
+            token_id,
+            mt_ft_metadata,
+        })
+    }
+}
+
+impl MtFtToken {
+    pub fn input_token_id(
+        context: &IntentContractIdContext,
+    ) -> color_eyre::eyre::Result<Option<IntentsTokenId>> {
+        input_token_id(&context.global_context.config.credentials_home_dir)
+    }
+}
+
+pub fn input_token_id(
+    credentials_home_dir: &std::path::Path,
+) -> color_eyre::eyre::Result<Option<IntentsTokenId>> {
+    let owned = crate::common::get_used_mt_ft_token_list(credentials_home_dir);
+
+    let token_id_str = match inquire::Text::new(
+        "Which multi-token do you want to transfer? (e.g., nep141:usdt.tether-token.near)",
+    )
+    .with_autocomplete(move |input: &str| {
+        Ok(owned
+            .iter()
+            .filter_map(|t| {
+                let token_id = t.token_id.to_string();
+                if token_id.contains(input) {
+                    Some(token_id)
+                } else {
+                    None
+                }
+            })
+            .collect())
+    })
+    .with_validator(|s: &str| {
+        Ok(match s.parse::<IntentsTokenId>() {
+            Ok(_) => inquire::validator::Validation::Valid,
+            Err(err) => inquire::validator::Validation::Invalid(err.into()),
+        })
+    })
+    .prompt()
+    {
+        Ok(value) => value,
+        Err(
+            inquire::error::InquireError::OperationCanceled
+            | inquire::error::InquireError::OperationInterrupted,
+        ) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+
+    Ok(Some(token_id_str.parse().map_err(color_eyre::Report::msg)?))
 }
 
 #[allow(clippy::too_many_arguments)]
