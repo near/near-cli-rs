@@ -477,7 +477,7 @@ pub fn is_receiver_on_wrong_network(
     let receiver_str = receiver_account_id.as_str();
     match linkdrop.as_str() {
         "near" => receiver_str.ends_with(".testnet"),
-        "testnet" => !receiver_str.ends_with(".testnet"),
+        "testnet" => receiver_str.ends_with(".near"),
         _ => false,
     }
 }
@@ -4766,5 +4766,52 @@ mod tests {
         assert!(should_print_quiet_return_value(br#""50""#, true));
         assert!(should_print_quiet_return_value(br#""0""#, false));
         assert!(should_print_quiet_return_value(b"invalid", true));
+    }
+
+    #[test]
+    fn is_receiver_on_wrong_network_allows_valid_testnet_accounts() {
+        let near_linkdrop: near_primitives::types::AccountId = "near".parse().unwrap();
+        let testnet_linkdrop: near_primitives::types::AccountId = "testnet".parse().unwrap();
+
+        let testnet_root: near_primitives::types::AccountId = "testnet".parse().unwrap();
+        let testnet_user: near_primitives::types::AccountId = "alice.testnet".parse().unwrap();
+        let testnet_pool: near_primitives::types::AccountId =
+            "validator.pool.f863973.m0".parse().unwrap();
+        let mainnet_user: near_primitives::types::AccountId = "alice.near".parse().unwrap();
+        let implicit: near_primitives::types::AccountId =
+            "0000000000000000000000000000000000000000000000000000000000000000"
+                .parse()
+                .unwrap();
+
+        assert!(!is_receiver_on_wrong_network(
+            Some(&testnet_linkdrop),
+            &testnet_root
+        ));
+        assert!(!is_receiver_on_wrong_network(
+            Some(&testnet_linkdrop),
+            &testnet_user
+        ));
+        assert!(!is_receiver_on_wrong_network(
+            Some(&testnet_linkdrop),
+            &testnet_pool
+        ));
+        assert!(is_receiver_on_wrong_network(
+            Some(&testnet_linkdrop),
+            &mainnet_user
+        ));
+        assert!(!is_receiver_on_wrong_network(
+            Some(&testnet_linkdrop),
+            &implicit
+        ));
+
+        assert!(!is_receiver_on_wrong_network(
+            Some(&near_linkdrop),
+            &mainnet_user
+        ));
+        assert!(is_receiver_on_wrong_network(
+            Some(&near_linkdrop),
+            &testnet_user
+        ));
+        assert!(!is_receiver_on_wrong_network(None, &mainnet_user));
     }
 }
